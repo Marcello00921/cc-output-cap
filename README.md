@@ -1,0 +1,91 @@
+# cc-output-cap
+
+A Claude Code `PostToolUse` hook that trims large Bash, PowerShell and MCP output. It keeps the
+**head and the tail** and saves the full output to a file the model can read on demand.
+
+## The problem
+
+Every tool result stays in the conversation and is sent again on every following turn. A
+20,000-character build log costs those tokens on every later request in the session. Claude
+Code has a native limit, but it leaves a gap:
+
+| output size (valid Bash result) | native Claude Code (checked on 2.1.291) | with this hook (default cap 12,000) |
+|---|---|---|
+| up to 12,000 chars | inline | inline |
+| 12,000 to about 30,000 | **inline, in full** | head 4,000 + tail 3,000 + path to the full file |
+| above about 30,000 | file + preview of the **first ~2,000 chars only** | same as native: the hook's replacement is ignored |
+
+In logs the error is usually at the end, so a head-only preview often hides the line you need.
+`bashOutputMaxChars` can only raise the native ceiling (up to 128,000), not lower it.
+
+For MCP tools the hook trims text results above the cap. That is far below the native
+`MAX_MCP_OUTPUT_TOKENS` default of 25,000 tokens.
+
+## What it does
+
+- stdout above the cap: head, a marker with the path of the full output, and tail;
+- stderr up to 7,000 chars is never trimmed, because that is where the warning that decides
+  the next step lives;
+- images, MCP results with non-text blocks, commands that read the hook's own output folder,
+  and commands containing `# no-cap` pass through untouched;
+- the tool output shape is preserved: only the strings are replaced;
+- failed commands are never touched: `PostToolUse` fires only on success;
+- any internal error makes the hook exit 0 without output, so it can never break a result;
+- every trim is appended to `_log.jsonl` (chars before and after), so you can measure what it
+  saved.
+
+## Install
+
+Python 3.8+ and the standard library only. Copy `output_cap.py` into your project, for example
+to `.claude/hooks/output_cap.py`, and register it in `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/output_cap.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Use `python3` instead of `python` if that is the name of the interpreter on your system.
+
+## Settings
+
+| environment variable | default | meaning |
+|---|---|---|
+| `OUTPUT_CAP_CHARS` | `12000` | trim when stdout + stderr is longer than this |
+| `OUTPUT_CAP_DIR` | `<system temp>/cc-output-cap` | where full outputs and `_log.jsonl` go; `.txt` files older than 7 days are deleted on the next trim |
+
+To get one specific output in full, add `# no-cap` to the command, or read the saved file with
+`Read` and `offset`/`limit`.
+
+## Platform notes
+
+Pure standard library, and it works the same on Windows, macOS and Linux. It is tested on
+Windows 11 with Python 3.13. The hook depends on Claude Code's `updatedToolOutput` field for
+`PostToolUse`: Claude Code ignores a value that does not match the built-in tool's output shape
+and uses the original output.
+
+## Tests
+
+```sh
+python -m unittest -v
+```
+
+The suite covers the hook's decision and the real hook path (JSON on stdin, JSON on stdout,
+rc 0, nothing printed for invalid input).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
