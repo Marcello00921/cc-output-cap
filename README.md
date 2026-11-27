@@ -34,6 +34,28 @@ For MCP tools the hook trims text results above the cap. That is far below the n
 - every trim is appended to `_log.jsonl` (chars before and after), so you can measure what it
   saved.
 
+## Example
+
+A synthetic `make all` log of 561 lines (21,342 chars) whose only error is on the last line.
+Natively it would go inline in full and be resent on every later turn. With the hook, the
+model gets 7,257 chars:
+
+```text
+[build] compiling module_000.c ... ok
+[build] compiling module_001.c ... ok
+...                                    (first 4,000 chars)
+
+[... output_cap: 14342 characters trimmed from the middle; full output in
+<temp>/cc-output-cap/20261122_093604_Bash_xample01.txt - read it with offset/limit ...]
+
+...                                    (last 3,000 chars)
+[build] compiling module_559.c ... ok
+[build] ERROR: undefined reference to `parse_config' in main.o
+```
+
+The error line survives, and the middle 14,342 chars stay one `Read` away instead of riding
+along in every request. (The marker is on one line in real output; it is wrapped here.)
+
 ## Install
 
 Python 3.8+ and the standard library only. Copy `output_cap.py` into your project, for example
