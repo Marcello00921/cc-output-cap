@@ -108,6 +108,8 @@ python -m unittest -v
 The suite covers the hook's decision and the real hook path (JSON on stdin, JSON on stdout,
 rc 0, nothing printed for invalid input).
 
+Written up in Portuguese for Brazilian developers: [Claude Code field guide (PT-BR)](https://guia.agrodocai.com.br/).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
