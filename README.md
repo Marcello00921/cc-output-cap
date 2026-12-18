@@ -60,8 +60,14 @@ along in every request. (The marker is on one line in real output; it is wrapped
 
 ## Install
 
-Python 3.8+ and the standard library only. Copy `output_cap.py` into your project, for example
-to `.claude/hooks/output_cap.py`, and register it in `.claude/settings.json`:
+Python 3.8+ and the standard library only. From your project's root, no clone needed:
+
+```sh
+curl -fsSL --create-dirs -o .claude/hooks/output_cap.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/output_cap.py
+```
+
+On Windows PowerShell type `curl.exe` instead of `curl`. Then register it in
+`.claude/settings.json`:
 
 ```json
 {
