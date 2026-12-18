@@ -111,6 +111,7 @@ The suite covers the hook's decision and the real hook path (JSON on stdin, JSON
 rc 0, nothing printed for invalid input).
 
 Written up in Portuguese for Brazilian developers: [Claude Code field guide (PT-BR)](https://guia.agrodocai.com.br/).
+Related, in Portuguese: [8 habits for spending fewer tokens in Claude Code](https://guia.agrodocai.com.br/claude-code-gastar-menos-tokens/).
 
 ## License
 
