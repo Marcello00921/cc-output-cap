@@ -1,5 +1,7 @@
 # cc-output-cap
 
+[![tests](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml/badge.svg)](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml)
+
 A Claude Code `PostToolUse` hook that trims large Bash, PowerShell and MCP output. It keeps the
 **head and the tail** and saves the full output to a file the model can read on demand.
 
@@ -94,8 +96,8 @@ To get one specific output in full, add `# no-cap` to the command, or read the s
 
 ## Platform notes
 
-Pure standard library, and it works the same on Windows, macOS and Linux. It is tested on
-Windows 11 with Python 3.13. The hook depends on Claude Code's `updatedToolOutput` field for
+Pure standard library, and it works the same on Windows, macOS and Linux. CI runs the suite on
+Windows and Ubuntu (Python 3.10 and 3.13) on every push; macOS runs too but does not block. The hook depends on Claude Code's `updatedToolOutput` field for
 `PostToolUse`: Claude Code ignores a value that does not match the built-in tool's output shape
 and uses the original output.
 
