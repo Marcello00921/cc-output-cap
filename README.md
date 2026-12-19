@@ -18,7 +18,8 @@ Code has a native limit, but it leaves a gap:
 | above about 30,000 | file + preview of the **first ~2,000 chars only** | same as native: the hook's replacement is ignored |
 
 In logs the error is usually at the end, so a head-only preview often hides the line you need.
-`bashOutputMaxChars` can only raise the native ceiling (up to 128,000), not lower it.
+`bashOutputMaxChars` accepts 4,000 to 128,000, so it can lower the ceiling, but above it Claude
+still gets a head-only preview of about 2,000 chars ([docs](https://code.claude.com/docs/en/settings-reference#bashoutputmaxchars)).
 
 For MCP tools the hook trims text results above the cap. That is far below the native
 `MAX_MCP_OUTPUT_TOKENS` default of 25,000 tokens.
@@ -101,6 +102,8 @@ To get one specific output in full, add `# no-cap` to the command, or read the s
 `Read` and `offset`/`limit`.
 
 ## Measure your own context growth
+
+Guide: [Claude Code context filling up faster](https://marcello00921.github.io/claude-code-context-filling-up-fast/) (the reports, the native limits and both fixes).
 
 `context_growth.py` reads the session transcripts Claude Code keeps on your machine
 (`~/.claude/projects/**/*.jsonl`) and prints one row per Claude Code version: model calls,
