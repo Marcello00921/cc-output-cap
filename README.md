@@ -149,9 +149,6 @@ rc 0, nothing printed for invalid input), and `context_growth.py` on synthetic t
 (each message id counted once, compaction drops not counted as growth, sub-agents only on
 request, message content never printed).
 
-Written up in Portuguese for Brazilian developers: [Claude Code field guide (PT-BR)](https://guia.agrodocai.com.br/).
-Related, in Portuguese: [8 habits for spending fewer tokens in Claude Code](https://guia.agrodocai.com.br/claude-code-gastar-menos-tokens/).
-
 ## License
 
 MIT, see [LICENSE](LICENSE).
