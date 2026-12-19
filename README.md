@@ -100,10 +100,41 @@ Use `python3` instead of `python` if that is the name of the interpreter on your
 To get one specific output in full, add `# no-cap` to the command, or read the saved file with
 `Read` and `offset`/`limit`.
 
+## Measure your own context growth
+
+`context_growth.py` reads the session transcripts Claude Code keeps on your machine
+(`~/.claude/projects/**/*.jsonl`) and prints one row per Claude Code version: model calls,
+context growth per call (input + cache read + cache write tokens), average and largest context,
+and the size of Bash and PowerShell results. It is the method of
+[anthropics/claude-code#118276](https://github.com/anthropics/claude-code/issues/118276), where
+sessions grew about 3x faster per call from 2.1.351 on, mostly from larger Bash results.
+
+```sh
+curl -fsSL -o context_growth.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/context_growth.py
+python context_growth.py              # last 7 days, main thread only
+python context_growth.py --days 30 --sidechains --json
+```
+
+Real output from one Windows machine, last 4 days, main thread only (19 December 2026):
+
+```text
+version        calls  growth/call   avg ctx   max ctx  Bash n  median     p90  >10,000
+--------------------------------------------------------------------------------------
+2.1.341       10,359        1,984    97,044   339,593   7,862     740   5,263     1.1%
+2.1.351       17,065        2,086   104,832   318,629  12,543     755   5,351     1.3%
+```
+
+On this machine Bash results already pass through an output cap, and growth per call barely
+moved between the two versions; the issue reports about 1,600 to 4,800 on uncapped sessions.
+That is one machine and not a controlled comparison. Run it
+before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.md`, and compare
+growth per call and the `>10,000` column. It reads only token counts and result sizes and never
+prints message content. Standard library only; it uses `CLAUDE_CONFIG_DIR` if you set one.
+
 ## Platform notes
 
 Pure standard library, and it works the same on Windows, macOS and Linux. CI runs the suite on
-Windows and Ubuntu (Python 3.10 and 3.13) on every push; macOS runs too but does not block. The hook depends on Claude Code's `updatedToolOutput` field for
+Windows and Ubuntu (Python 3.10 and 3.13) and macOS (Python 3.13) on every push. The hook depends on Claude Code's `updatedToolOutput` field for
 `PostToolUse`: Claude Code ignores a value that does not match the built-in tool's output shape
 and uses the original output.
 
@@ -114,7 +145,9 @@ python -m unittest -v
 ```
 
 The suite covers the hook's decision and the real hook path (JSON on stdin, JSON on stdout,
-rc 0, nothing printed for invalid input).
+rc 0, nothing printed for invalid input), and `context_growth.py` on synthetic transcripts
+(each message id counted once, compaction drops not counted as growth, sub-agents only on
+request, message content never printed).
 
 Written up in Portuguese for Brazilian developers: [Claude Code field guide (PT-BR)](https://guia.agrodocai.com.br/).
 Related, in Portuguese: [8 habits for spending fewer tokens in Claude Code](https://guia.agrodocai.com.br/claude-code-gastar-menos-tokens/).

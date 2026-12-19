@@ -1,0 +1,147 @@
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import context_growth as cg  # noqa: E402
+
+
+def assistant(mid, version, ctx, tool=None, side=False):
+    content = [{"type": "text", "text": "ok"}]
+    if tool:
+        content.append({"type": "tool_use", "id": tool[0], "name": tool[1], "input": {}})
+    return {
+        "type": "assistant",
+        "version": version,
+        "isSidechain": side,
+        "message": {
+            "id": mid,
+            "content": content,
+            "usage": {
+                "input_tokens": 2,
+                "cache_read_input_tokens": ctx - 2 - 100,
+                "cache_creation_input_tokens": 100,
+                "output_tokens": 50,
+            },
+        },
+    }
+
+
+def result(tool_id, version, text, as_list=False, side=False):
+    content = [{"type": "text", "text": text}] if as_list else text
+    return {
+        "type": "user",
+        "version": version,
+        "isSidechain": side,
+        "message": {"content": [{"type": "tool_result", "tool_use_id": tool_id, "content": content}]},
+    }
+
+
+def write(path, rows):
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+        f.write("not json\n")
+
+
+class ContextGrowthTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        # Session A on 2.1.349: 10,000 -> 11,000 -> 12,500; one Bash result of 900 chars.
+        write(
+            self.dir / "a.jsonl",
+            [
+                assistant("m1", "2.1.349", 10_000, tool=("t1", "Bash")),
+                # The same message id repeated (thinking + tool_use rows) is counted once.
+                assistant("m1", "2.1.349", 10_000),
+                result("t1", "2.1.349", "x" * 900),
+                assistant("m2", "2.1.349", 11_000, tool=("t2", "Read")),
+                result("t2", "2.1.349", "y" * 50_000),  # not a shell tool: ignored
+                assistant("m3", "2.1.349", 12_500),
+                # A sub-agent call is left out by default.
+                assistant("s1", "2.1.349", 90_000, tool=("t9", "Bash"), side=True),
+                result("t9", "2.1.349", "z" * 30_000, side=True),
+            ],
+        )
+        # Session B on 2.1.351: 20,000 -> 25,000 -> 8,000 (compaction) -> 14,000.
+        (self.dir / "sub").mkdir()
+        write(
+            self.dir / "sub" / "b.jsonl",
+            [
+                assistant("n1", "2.1.351", 20_000, tool=("u1", "Bash")),
+                result("u1", "2.1.351", "a" * 12_000, as_list=True),
+                assistant("n2", "2.1.351", 25_000, tool=("u2", "PowerShell")),
+                result("u2", "2.1.351", "b" * 3_000),
+                assistant("n3", "2.1.351", 8_000),
+                assistant("n4", "2.1.351", 14_000),
+            ],
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rows(self, **kw):
+        stats = cg.collect([self.dir], 0, kw.get("side", False))
+        return {r["version"]: r for r in cg.summarize(stats, 10_000)}
+
+    def test_growth_counts_each_message_once(self):
+        r = self.rows()["2.1.349"]
+        self.assertEqual(r["calls"], 3)
+        self.assertEqual(r["growth_per_call"], round((1_000 + 1_500) / 3))
+        self.assertEqual(r["max_ctx"], 12_500)
+
+    def test_compaction_drop_is_not_negative_growth(self):
+        r = self.rows()["2.1.351"]
+        self.assertEqual(r["calls"], 4)
+        self.assertEqual(r["growth_per_call"], round((5_000 + 6_000) / 4))
+
+    def test_shell_results_only_bash_and_powershell(self):
+        a = self.rows()["2.1.349"]
+        self.assertEqual(a["shell_results"], 1)
+        self.assertEqual(a["shell_median"], 900)
+        b = self.rows()["2.1.351"]
+        self.assertEqual(b["shell_results"], 2)
+        self.assertEqual(b["shell_big_pct"], 50.0)  # list content counted as text
+
+    def test_sidechains_only_when_asked(self):
+        self.assertEqual(self.rows()["2.1.349"]["calls"], 3)
+        with_side = self.rows(side=True)["2.1.349"]
+        self.assertEqual(with_side["calls"], 4)
+        self.assertEqual(with_side["shell_results"], 2)
+
+    def test_versions_sorted_numerically(self):
+        stats = {v: {"calls": 1, "growth": 0, "ctx": [1], "shell": []} for v in ("2.1.99", "2.1.351", "2.1.100")}
+        self.assertEqual([r["version"] for r in cg.summarize(stats, 10)], ["2.1.99", "2.1.100", "2.1.351"])
+
+    def test_cli_json_and_table(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cg.main([str(self.dir), "--days", "0", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["version"] for r in json.loads(buf.getvalue())], ["2.1.349", "2.1.351"])
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "context_growth.py"), str(self.dir), "--days", "0"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("growth/call", proc.stdout)
+        self.assertNotIn("xxxx", proc.stdout)  # never prints message content
+
+    def test_cli_missing_and_empty(self):
+        self.assertEqual(cg.main([str(self.dir / "nope")]), 2)
+        empty = self.dir / "empty"
+        empty.mkdir()
+        self.assertEqual(cg.main([str(empty), "--days", "0"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
