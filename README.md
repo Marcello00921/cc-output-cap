@@ -125,7 +125,7 @@ version        calls  growth/call   avg ctx   max ctx  Bash n  median     p90  >
 ```
 
 On this machine Bash results already pass through an output cap, and growth per call barely
-moved between the two versions; the issue reports about 1,600 to 4,800 on uncapped sessions.
+moved between the two versions; the issue reports about 1,600 before 2.1.351 and 4,804 on it.
 That is one machine and not a controlled comparison. Run it
 before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.md`, and compare
 growth per call and the `>10,000` column. It reads only token counts and result sizes and never
