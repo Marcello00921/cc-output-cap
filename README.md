@@ -108,27 +108,36 @@ Guide: [Claude Code context filling up faster](https://marcello00921.github.io/c
 `context_growth.py` reads the session transcripts Claude Code keeps on your machine
 (`~/.claude/projects/**/*.jsonl`) and prints one row per Claude Code version: model calls,
 context growth per call (input + cache read + cache write tokens), average and largest context,
-and the size of Bash and PowerShell results. It is the method of
+and the size of Bash and PowerShell results. Two more columns show what the model asked for:
+`tools/resp` (tool calls per response that uses tools) and `cmd med` (median characters of the Bash
+command it wrote; only the length, never the text). Use `--by-model` when a model release falls
+inside the period, so it is not read as a version change. It is the method of
 [anthropics/claude-code#118276](https://github.com/anthropics/claude-code/issues/118276), where
 sessions grew about 3x faster per call from 2.1.351 on, mostly from larger Bash results.
 
 ```sh
 curl -fsSL -o context_growth.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/context_growth.py
 python context_growth.py              # last 7 days, main thread only
+python context_growth.py --by-model   # one row per version and model
 python context_growth.py --days 30 --sidechains --json
 ```
 
-Real output from one Windows machine, last 4 days, main thread only (19 December 2026):
+Real output from one Windows machine, last 4 days, main thread only (22 December 2026):
 
 ```text
-version        calls  growth/call   avg ctx   max ctx  Bash n  median     p90  >10,000
---------------------------------------------------------------------------------------
-2.1.341       10,359        1,984    97,044   339,593   7,862     740   5,263     1.1%
-2.1.351       17,065        2,086   104,832   318,629  12,543     755   5,351     1.3%
+version        calls  growth/call   avg ctx   max ctx  Bash n  median     p90  >10,000  tools/resp  cmd med
+-----------------------------------------------------------------------------------------------------------
+2.1.349        1,781        2,432   490,022   766,934   1,795     835   5,192     1.0%        1.49      418
+2.1.351        6,459        2,068   110,588   353,656   4,706     895   5,830     1.3%        1.21      268
+2.1.352        6,277        3,152   510,479   767,138   6,763   1,271   7,184     2.2%        1.64      562
+2.1.354        2,737        4,081   123,758   326,716   2,823   2,763   8,244     4.6%        1.84      378
 ```
 
-On this machine Bash results already pass through an output cap, and growth per call barely
-moved between the two versions; the issue reports about 1,600 before 2.1.351 and 4,804 on it.
+Bash results on this machine already pass through an output cap, and the rows still differ. They are
+not controlled: the model and the work changed between them, so compare with `--by-model`.
+
+Fixed on 22 December 2026: transcript rows with all-zero usage (API errors, interrupts) made the next
+call count its whole context as growth. Re-run older tables before comparing them.
 That is one machine and not a controlled comparison. Run it
 before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.md`, and compare
 growth per call and the `>10,000` column. It reads only token counts and result sizes and never

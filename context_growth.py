@@ -9,7 +9,12 @@ Reads the session transcripts Claude Code writes on your machine
   (input + cache read + cache write tokens) divided by the calls;
 - avg ctx and max ctx: context size per call, in tokens;
 - Bash results: how many, median and 90th percentile size in characters,
-  and the share above --big characters (default 10,000).
+  and the share above --big characters (default 10,000);
+- tools/resp: tool calls per response, over the responses that use tools;
+- cmd med: median length of the Bash command the model wrote, in characters.
+
+The last two, like growth, describe what the model asks for; --by-model keeps
+a model change from being read as a version change.
 
 This is the method used in anthropics/claude-code#118276 to show that
 sessions grew about 3x faster per call from 2.1.351 on, driven by larger
@@ -56,10 +61,14 @@ def result_chars(content) -> int:
     return total
 
 
-def scan_file(path: Path, stats: dict, include_sidechains: bool) -> None:
-    """Add one transcript's calls and shell results to stats[version]."""
+def new_bucket() -> dict:
+    return {"calls": 0, "growth": 0, "ctx": [], "shell": [], "tools": {}, "cmd": []}
+
+
+def scan_file(path: Path, stats: dict, include_sidechains: bool, by_model: bool = False) -> None:
+    """Add one transcript's calls and shell results to stats[version] or stats[(version, model)]."""
     seen_ids: set = set()
-    shell_ids: set = set()
+    shell_ids: dict = {}  # tool_use id -> stats key
     last_ctx = None
     try:
         handle = open(path, encoding="utf-8", errors="replace")
@@ -85,20 +94,26 @@ def scan_file(path: Path, stats: dict, include_sidechains: bool) -> None:
             if not isinstance(msg, dict):
                 continue
             content = msg.get("content")
-            bucket = stats.setdefault(
-                version, {"calls": 0, "growth": 0, "ctx": [], "shell": []}
-            )
             if kind == "assistant":
+                model = msg.get("model") or "unknown"
+                if model == "<synthetic>":  # written by Claude Code itself, not a model call
+                    continue
+                key = (version, model) if by_model else version
+                bucket = stats.setdefault(key, new_bucket())
+                mid = msg.get("id")
                 if isinstance(content, list):
                     for block in content:
-                        if (
-                            isinstance(block, dict)
-                            and block.get("type") == "tool_use"
-                            and block.get("name") in SHELL_TOOLS
-                        ):
-                            shell_ids.add(block.get("id"))
+                        if not isinstance(block, dict) or block.get("type") != "tool_use":
+                            continue
+                        tool_id = block.get("id")
+                        if mid:
+                            bucket["tools"].setdefault(mid, set()).add(tool_id)
+                        if block.get("name") in SHELL_TOOLS and tool_id not in shell_ids:
+                            shell_ids[tool_id] = key
+                            command = (block.get("input") or {}).get("command")
+                            if isinstance(command, str):
+                                bucket["cmd"].append(len(command))
                 usage = msg.get("usage")
-                mid = msg.get("id")
                 if not isinstance(usage, dict) or not mid or mid in seen_ids:
                     continue
                 seen_ids.add(mid)
@@ -110,6 +125,8 @@ def scan_file(path: Path, stats: dict, include_sidechains: bool) -> None:
                         "cache_creation_input_tokens",
                     )
                 )
+                if not ctx:  # a zero row would make the next call count its whole context as growth
+                    continue
                 bucket["calls"] += 1
                 bucket["ctx"].append(ctx)
                 if last_ctx is not None and ctx > last_ctx:
@@ -122,10 +139,12 @@ def scan_file(path: Path, stats: dict, include_sidechains: bool) -> None:
                         and block.get("type") == "tool_result"
                         and block.get("tool_use_id") in shell_ids
                     ):
+                        key = shell_ids[block.get("tool_use_id")] if by_model else version
+                        bucket = stats.setdefault(key, new_bucket())
                         bucket["shell"].append(result_chars(block.get("content")))
 
 
-def collect(paths, days, include_sidechains: bool) -> dict:
+def collect(paths, days, include_sidechains: bool, by_model: bool = False) -> dict:
     cutoff = time.time() - days * 86400 if days else 0
     stats: dict = {}
     for root in paths:
@@ -137,21 +156,31 @@ def collect(paths, days, include_sidechains: bool) -> dict:
                     continue
             except OSError:
                 continue
-            scan_file(f, stats, include_sidechains)
+            scan_file(f, stats, include_sidechains, by_model)
     return stats
 
 
 def summarize(stats: dict, big: int) -> list:
     rows = []
-    for version in sorted(stats, key=version_key):
-        b = stats[version]
+    def order(key):
+        version, model = key if isinstance(key, tuple) else (key, "")
+        return version_key(version), model
+
+    for key in sorted(stats, key=order):
+        b = stats[key]
+        version, model = key if isinstance(key, tuple) else (key, None)
         if not b["calls"] and not b["shell"]:
             continue
         shell = sorted(b["shell"])
         p90 = shell[min(len(shell) - 1, int(0.9 * len(shell)))] if shell else 0
+        tools = [len(ids) for ids in b.get("tools", {}).values()]
+        cmd = b.get("cmd", [])
         rows.append(
             {
                 "version": version,
+                **({"model": model} if model else {}),
+                "tools_per_response": round(statistics.mean(tools), 2) if tools else 0.0,
+                "command_median": round(statistics.median(cmd)) if cmd else 0,
                 "calls": b["calls"],
                 "growth_per_call": round(b["growth"] / b["calls"]) if b["calls"] else 0,
                 "avg_ctx": round(statistics.mean(b["ctx"])) if b["ctx"] else 0,
@@ -168,16 +197,18 @@ def summarize(stats: dict, big: int) -> list:
 
 
 def render(rows: list, big: int) -> str:
+    width = max([len(r.get("model", "")) for r in rows] + [0])
+    model_head = f"{'model':<{width + 2}}" if width else ""
     head = (
-        f"{'version':<12}{'calls':>8}{'growth/call':>13}{'avg ctx':>10}{'max ctx':>10}"
-        f"{'Bash n':>8}{'median':>8}{'p90':>8}{'>' + format(big, ','):>9}"
+        f"{'version':<12}{model_head}{'calls':>8}{'growth/call':>13}{'avg ctx':>10}{'max ctx':>10}"
+        f"{'Bash n':>8}{'median':>8}{'p90':>8}{'>' + format(big, ','):>9}{'tools/resp':>12}{'cmd med':>9}"
     )
     out = [head, "-" * len(head)]
     for r in rows:
         out.append(
-            f"{r['version']:<12}{r['calls']:>8,}{r['growth_per_call']:>13,}"
+            f"{r['version']:<12}{format(r.get('model', ''), '<' + str(width + 2)) if width else ''}{r['calls']:>8,}{r['growth_per_call']:>13,}"
             f"{r['avg_ctx']:>10,}{r['max_ctx']:>10,}{r['shell_results']:>8,}"
-            f"{r['shell_median']:>8,}{r['shell_p90']:>8,}{r['shell_big_pct']:>8}%"
+            f"{r['shell_median']:>8,}{r['shell_p90']:>8,}{r['shell_big_pct']:>8}%{r['tools_per_response']:>12.2f}{r['command_median']:>9,}"
         )
     return "\n".join(out)
 
@@ -190,6 +221,7 @@ def main(argv=None) -> int:
     ap.add_argument("--days", type=float, default=7, help="only files changed in the last N days (0 = all; default 7)")
     ap.add_argument("--big", type=int, default=10000, help="size in characters counted as a large Bash result")
     ap.add_argument("--sidechains", action="store_true", help="include sub-agent calls (default: main thread only)")
+    ap.add_argument("--by-model", action="store_true", help="one row per version and model")
     ap.add_argument("--json", action="store_true", help="print JSON instead of a table")
     args = ap.parse_args(argv)
     paths = args.paths or [default_root()]
@@ -197,7 +229,7 @@ def main(argv=None) -> int:
     if missing:
         print(f"not found: {', '.join(map(str, missing))}", file=sys.stderr)
         return 2
-    rows = summarize(collect(paths, args.days, args.sidechains), args.big)
+    rows = summarize(collect(paths, args.days, args.sidechains, args.by_model), args.big)
     if not rows:
         print("no Claude Code calls found in the selected transcripts", file=sys.stderr)
         return 1

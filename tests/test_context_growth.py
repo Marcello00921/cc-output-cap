@@ -117,6 +117,56 @@ class ContextGrowthTest(unittest.TestCase):
         self.assertEqual(with_side["calls"], 4)
         self.assertEqual(with_side["shell_results"], 2)
 
+    def test_tool_calls_per_response_and_command_length(self):
+        def call(mid, tool_id, command, model="model-a"):
+            row = assistant(mid, "2.1.352", 1_000, tool=(tool_id, "Bash"))
+            row["message"]["content"][1]["input"] = {"command": command}
+            row["message"]["model"] = model
+            return row
+
+        synthetic = assistant("syn", "2.1.352", 500)
+        synthetic["message"]["model"] = "<synthetic>"
+        d = self.dir / "behaviour"
+        d.mkdir()
+        write(
+            d / "c.jsonl",
+            [
+                # One response, two tool calls, written as two transcript rows.
+                call("m1", "t1", "ls"),
+                call("m1", "t2", "git log"),
+                result("t1", "2.1.352", "x" * 100),
+                result("t2", "2.1.352", "x" * 300),
+                call("m2", "t3", "cat a.py", model="model-b"),
+                result("t3", "2.1.352", "y" * 9_000),
+                synthetic,
+            ],
+        )
+        (row,) = cg.summarize(cg.collect([d], 0, False), 10_000)
+        self.assertEqual((row["calls"], row["tools_per_response"], row["command_median"]), (2, 1.5, 7))
+        self.assertNotIn("model", row)
+        a, b = cg.summarize(cg.collect([d], 0, False, True), 10_000)
+        self.assertEqual((a["model"], a["tools_per_response"], a["shell_median"]), ("model-a", 2.0, 200))
+        self.assertEqual((b["model"], b["tools_per_response"], b["shell_median"]), ("model-b", 1.0, 9_000))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(cg.main([str(d), "--days", "0", "--by-model"]), 0)
+        self.assertIn("model-b", buf.getvalue())
+        self.assertNotIn("git log", buf.getvalue())  # command text never printed
+
+    def test_zero_context_rows_do_not_inflate_growth(self):
+        # Claude Code writes rows with all-zero usage (<synthetic>: API error, interrupt).
+        zero = assistant("e1", "2.1.352", 500)
+        zero["message"]["usage"] = dict.fromkeys(zero["message"]["usage"], 0)
+        synthetic = dict(zero, message=dict(zero["message"], id="e2", model="<synthetic>"))
+        d = self.dir / "zero"
+        d.mkdir()
+        write(
+            d / "d.jsonl",
+            [assistant("m1", "2.1.352", 100_000), synthetic, zero, assistant("m2", "2.1.352", 101_000)],
+        )
+        (row,) = cg.summarize(cg.collect([d], 0, False), 10_000)
+        self.assertEqual((row["calls"], row["growth_per_call"]), (2, 500))
+
     def test_versions_sorted_numerically(self):
         stats = {v: {"calls": 1, "growth": 0, "ctx": [1], "shell": []} for v in ("2.1.99", "2.1.351", "2.1.100")}
         self.assertEqual([r["version"] for r in cg.summarize(stats, 10)], ["2.1.99", "2.1.100", "2.1.351"])
