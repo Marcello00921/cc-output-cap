@@ -167,6 +167,35 @@ class ContextGrowthTest(unittest.TestCase):
         (row,) = cg.summarize(cg.collect([d], 0, False), 10_000)
         self.assertEqual((row["calls"], row["growth_per_call"]), (2, 500))
 
+    def test_by_atis_splits_rows_by_latch_value(self):
+        def latch(value):
+            return {"type": "atis-latch", "atis": value, "sessionId": "s"}
+
+        d = self.dir / "atis"
+        d.mkdir()
+        write(
+            d / "e.jsonl",
+            [
+                assistant("m0", "2.1.352", 1_000),
+                latch(""),
+                assistant("m1", "2.1.352", 2_000),
+                latch("abcdef0123456789"),
+                assistant("m2", "2.1.352", 9_000, tool=("t1", "Bash")),
+                result("t1", "2.1.352", "x" * 700),
+            ],
+        )
+        rows = cg.summarize(cg.collect([d], 0, False, False, True), 10_000)
+        got = [(r["atis"], r["calls"], r["growth_per_call"], r["shell_results"]) for r in rows]
+        self.assertEqual(got, [("abcdef", 1, 7_000, 1), ("empty", 1, 1_000, 0), ("none", 1, 0, 0)])
+        (plain,) = cg.summarize(cg.collect([d], 0, False), 10_000)
+        self.assertNotIn("atis", plain)
+        self.assertEqual(plain["calls"], 3)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(cg.main([str(d), "--days", "0", "--by-atis", "--by-model"]), 0)
+        self.assertIn("abcdef", buf.getvalue())
+        self.assertNotIn("abcdef0", buf.getvalue())
+
     def test_versions_sorted_numerically(self):
         stats = {v: {"calls": 1, "growth": 0, "ctx": [1], "shell": []} for v in ("2.1.99", "2.1.351", "2.1.100")}
         self.assertEqual([r["version"] for r in cg.summarize(stats, 10)], ["2.1.99", "2.1.100", "2.1.351"])

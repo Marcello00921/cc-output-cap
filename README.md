@@ -113,14 +113,31 @@ and the size of Bash and PowerShell results. Two more columns show what the mode
 command it wrote; only the length, never the text). Use `--by-model` when a model release falls
 inside the period, so it is not read as a version change. It is the method of
 [anthropics/claude-code#118276](https://github.com/anthropics/claude-code/issues/118276), where
-sessions grew about 3x faster per call from 2.1.351 on, mostly from larger Bash results.
+one user measured sessions growing about 3x faster per call from 2.1.351 on, mostly from larger
+Bash results.
 
 ```sh
 curl -fsSL -o context_growth.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/context_growth.py
 python context_growth.py              # last 7 days, main thread only
 python context_growth.py --by-model   # one row per version and model
+python context_growth.py --by-model --by-atis   # also split by the atis-latch value
 python context_growth.py --days 30 --sidechains --json
 ```
+
+`--by-atis` splits the rows by the `atis-latch` value Claude Code writes to each transcript (the
+server-side experiment header discussed in
+[#75607](https://github.com/anthropics/claude-code/issues/75607)); only its first 6 characters are
+printed. It shows which value goes with which growth, not that the value causes it.
+
+One Windows machine, Opus 5.5, 16 days up to 22 December 2026, not controlled:
+
+- Six values had at least 200 calls in the same version as the empty value. Their growth per call
+  was within 11% of it.
+- `f14fa5` could not be compared that way: 14 of its 16 sessions of 8 to 30 calls ran on 2.1.352,
+  where there were too few with the empty value. Their median was 4,664 tokens per call; for the
+  empty value it was 1,786 over all versions together.
+- Short sessions alone mislead: on 2.1.346, `c9b126` had a median of 4,182 against 1,856 for the
+  empty value, yet over all its calls on that version the two were 2,501 and 2,549.
 
 Real output from one Windows machine, last 4 days, main thread only (22 December 2026):
 
