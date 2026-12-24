@@ -160,6 +160,37 @@ before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.
 growth per call and the `>10,000` column. It reads only token counts and result sizes and never
 prints message content. Standard library only; it uses `CLAUDE_CONFIG_DIR` if you set one.
 
+## Count messages copied into subagents
+
+Since about 2.1.347, subagents can start with your recent messages to the main session placed
+before their own prompt, and can get them again when they are resumed
+([#118256](https://github.com/anthropics/claude-code/issues/118256),
+[#118552](https://github.com/anthropics/claude-code/issues/118552)). Whether it happens depends on
+the permission mode of the main session
+([#119180](https://github.com/anthropics/claude-code/issues/119180)).
+
+`forwarded_messages.py` shows if it happens to you, with one row per version, mode and kind of subagent:
+
+```sh
+curl -fsSL -o forwarded_messages.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/forwarded_messages.py
+python forwarded_messages.py             # last 30 days
+python forwarded_messages.py --days 0    # everything
+```
+
+On one Windows machine (desktop app, December 2026), from 2.1.347 on, leaving out the built-in
+WebFetch, Explore and guide subagents:
+
+| mode of the main session | subagents with copied messages |
+|---|---:|
+| `auto` | 196 of 202 |
+| `auto`, started by the Workflow tool | 0 of 86 |
+| `bypassPermissions` | 0 of 93 |
+
+That is normal work, not a controlled test. The script also counts the built-in
+subagents, so its totals are larger. In #119180, `manual` and `acceptEdits` gave no copies,
+and from 2.1.354 on neither did subagents limited to Read, Grep and Glob. There is no setting to
+turn the copies off as of 2.1.358. The script prints counts and never message content.
+
 ## Platform notes
 
 Pure standard library, and it works the same on Windows, macOS and Linux. CI runs the suite on
@@ -174,9 +205,10 @@ python -m unittest -v
 ```
 
 The suite covers the hook's decision and the real hook path (JSON on stdin, JSON on stdout,
-rc 0, nothing printed for invalid input), and `context_growth.py` on synthetic transcripts
+rc 0, nothing printed for invalid input), `context_growth.py` on synthetic transcripts
 (each message id counted once, compaction drops not counted as growth, sub-agents only on
-request, message content never printed).
+request, message content never printed), and `forwarded_messages.py` (the mode in force when the
+subagent started, repeated copies, message content never printed).
 
 ## License
 
