@@ -191,6 +191,34 @@ subagents, so its totals are larger. In #119180, `manual` and `acceptEdits` gave
 and from 2.1.354 on neither did subagents limited to Read, Grep and Glob. There is no setting to
 turn the copies off as of 2.1.358. The script prints counts and never message content.
 
+## Price a 1-hour cache for your subagents
+
+Subagents write 5-minute cache by default, so a subagent that waits longer than that writes its
+context again on the next request
+([#120261](https://github.com/anthropics/claude-code/issues/120261)). `subagentPromptCacheTtl: "1h"`
+avoids it, but then every cache write costs 2x the input price instead of 1.25x.
+
+`subagent_cache_ttl.py` prices the requests in your own transcripts both ways, one row per agent type:
+
+```sh
+curl -fsSL -o subagent_cache_ttl.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/subagent_cache_ttl.py
+python subagent_cache_ttl.py             # last 30 days
+python subagent_cache_ttl.py --days 0    # everything
+```
+
+A negative `1h vs 5m` means 1 hour is cheaper for that type. On one Windows machine (subagents up to
+25 December 2026, mostly Opus 5.5, list prices, cache reads and writes only):
+
+| cache they ran on | started by | subagents | paused 5 to 60 min | 1h vs 5m |
+|---|---|---:|---:|---:|
+| 5 minutes | Agent tool | 415 | 26% | -23% |
+| 5 minutes | Workflow tool | 423 | 9% | +32% |
+| 1 hour | Agent tool | 3,557 | 18% | -1% |
+| 1 hour | Workflow tool | 11,329 | 6% | +26% |
+
+It is a simulation: no subagent ran both ways, and list prices are not the weekly limit of a
+subscription. The script prints counts, prices and agent type names, never message content.
+
 ## Platform notes
 
 Pure standard library, and it works the same on Windows, macOS and Linux. CI runs the suite on
@@ -207,8 +235,10 @@ python -m unittest -v
 The suite covers the hook's decision and the real hook path (JSON on stdin, JSON on stdout,
 rc 0, nothing printed for invalid input), `context_growth.py` on synthetic transcripts
 (each message id counted once, compaction drops not counted as growth, sub-agents only on
-request, message content never printed), and `forwarded_messages.py` (the mode in force when the
-subagent started, repeated copies, message content never printed).
+request, message content never printed), `forwarded_messages.py` (the mode in force when the
+subagent started, repeated copies, message content never printed), and `subagent_cache_ttl.py`
+(both prices around a pause, the pause limits, each message id counted once, message content never
+printed).
 
 ## License
 
