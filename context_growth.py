@@ -7,6 +7,8 @@ Reads the session transcripts Claude Code writes on your machine
 - calls: model calls counted (each message id once);
 - growth/call: sum of the positive call-to-call increases in context
   (input + cache read + cache write tokens) divided by the calls;
+- growth/tool: the same growth divided by the tool calls;
+- read/tool: context processed by all the calls, divided by the tool calls;
 - avg ctx and max ctx: context size per call, in tokens;
 - Bash results: how many, median and 90th percentile size in characters,
   and the share above --big characters (default 10,000);
@@ -15,6 +17,11 @@ Reads the session transcripts Claude Code writes on your machine
 
 The last two, like growth, describe what the model asks for; --by-model keeps
 a model change from being read as a version change.
+
+Read growth/call together with growth/tool. A model that puts three tool calls in
+one response grows about three times as much per call for the same tool work,
+and it re-reads its context fewer times: growth/tool stays level and read/tool
+can fall. In both, calls that use no tool still count in the numerator.
 
 --by-atis adds one row per value of "atis-latch", a row Claude Code writes to
 the transcript (the server-side experiment header, see
@@ -188,6 +195,7 @@ def summarize(stats: dict, big: int) -> list:
         shell = sorted(b["shell"])
         p90 = shell[min(len(shell) - 1, int(0.9 * len(shell)))] if shell else 0
         tools = [len(ids) for ids in b.get("tools", {}).values()]
+        n_tools = sum(tools)
         cmd = b.get("cmd", [])
         rows.append(
             {
@@ -198,6 +206,9 @@ def summarize(stats: dict, big: int) -> list:
                 "command_median": round(statistics.median(cmd)) if cmd else 0,
                 "calls": b["calls"],
                 "growth_per_call": round(b["growth"] / b["calls"]) if b["calls"] else 0,
+                "tool_calls": n_tools,
+                "growth_per_tool": round(b["growth"] / n_tools) if n_tools else 0,
+                "read_per_tool": round(sum(b["ctx"]) / n_tools) if n_tools else 0,
                 "avg_ctx": round(statistics.mean(b["ctx"])) if b["ctx"] else 0,
                 "max_ctx": max(b["ctx"]) if b["ctx"] else 0,
                 "shell_results": len(shell),
@@ -217,13 +228,13 @@ def render(rows: list, big: int) -> str:
     by_atis = any("atis" in r for r in rows)
     atis_head = f"{'atis':<8}" if by_atis else ""
     head = (
-        f"{'version':<12}{model_head}{atis_head}{'calls':>8}{'growth/call':>13}{'avg ctx':>10}{'max ctx':>10}"
+        f"{'version':<12}{model_head}{atis_head}{'calls':>8}{'growth/call':>13}{'growth/tool':>13}{'read/tool':>11}{'avg ctx':>10}{'max ctx':>10}"
         f"{'Bash n':>8}{'median':>8}{'p90':>8}{'>' + format(big, ','):>9}{'tools/resp':>12}{'cmd med':>9}"
     )
     out = [head, "-" * len(head)]
     for r in rows:
         out.append(
-            f"{r['version']:<12}{format(r.get('model', ''), '<' + str(width + 2)) if width else ''}{format(r.get('atis', ''), '<8') if by_atis else ''}{r['calls']:>8,}{r['growth_per_call']:>13,}"
+            f"{r['version']:<12}{format(r.get('model', ''), '<' + str(width + 2)) if width else ''}{format(r.get('atis', ''), '<8') if by_atis else ''}{r['calls']:>8,}{r['growth_per_call']:>13,}{r['growth_per_tool']:>13,}{r['read_per_tool']:>11,}"
             f"{r['avg_ctx']:>10,}{r['max_ctx']:>10,}{r['shell_results']:>8,}"
             f"{r['shell_median']:>8,}{r['shell_p90']:>8,}{r['shell_big_pct']:>8}%{r['tools_per_response']:>12.2f}{r['command_median']:>9,}"
         )

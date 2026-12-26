@@ -153,6 +153,26 @@ class ContextGrowthTest(unittest.TestCase):
         self.assertIn("model-b", buf.getvalue())
         self.assertNotIn("git log", buf.getvalue())  # command text never printed
 
+    def test_batched_tool_calls_raise_growth_per_call_not_per_tool(self):
+        # The same four tool calls, 1,000 tokens each: one per response, then all in one response.
+        def tools(mid, version, ctx, ids):
+            row = assistant(mid, version, ctx)
+            row["message"]["content"] = [{"type": "tool_use", "id": i, "name": "Read", "input": {}} for i in ids]
+            return row
+
+        d = self.dir / "batch"
+        d.mkdir()
+        one = [tools(f"a{i}", "2.1.348", 10_000 + 1_000 * i, [f"t{i}"]) for i in range(4)]
+        write(d / "one.jsonl", one + [assistant("a4", "2.1.348", 14_000)])
+        batch = tools("b0", "2.1.353", 10_000, ["u0", "u1", "u2", "u3"])
+        write(d / "all.jsonl", [batch, assistant("b1", "2.1.353", 14_000)])
+        one, batch = cg.summarize(cg.collect([d], 0, False), 10_000)
+        self.assertEqual((one["growth_per_call"], batch["growth_per_call"]), (800, 2_000))
+        self.assertEqual((one["growth_per_tool"], batch["growth_per_tool"]), (1_000, 1_000))
+        self.assertEqual((one["read_per_tool"], batch["read_per_tool"]), (15_000, 6_000))
+        no_tools = cg.summarize({"2.1.353": {**cg.new_bucket(), "calls": 1, "ctx": [5]}}, 10_000)[0]
+        self.assertEqual((no_tools["growth_per_tool"], no_tools["read_per_tool"]), (0, 0))
+
     def test_zero_context_rows_do_not_inflate_growth(self):
         # Claude Code writes rows with all-zero usage (<synthetic>: API error, interrupt).
         zero = assistant("e1", "2.1.352", 500)

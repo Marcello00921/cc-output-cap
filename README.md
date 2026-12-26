@@ -116,6 +116,14 @@ inside the period, so it is not read as a version change. It is the method of
 one user measured sessions growing about 3x faster per call from 2.1.351 on, mostly from larger
 Bash results.
 
+Read `growth/call` together with `growth/tool` (the same growth divided by the tool calls). A model
+that puts three tool calls in one response grows about three times as much per call for the same tool
+work. `read/tool` is the context processed by all the calls divided by the tool calls; it can go down
+while `growth/call` goes up. A lower `read/tool` is not a saving by itself: cache writes cost far more
+per token than cache reads. The point comes from a user who measured it in
+[#118276](https://github.com/anthropics/claude-code/issues/118276): there, growth per call tripled
+and growth per tool call stayed almost flat.
+
 ```sh
 curl -fsSL -o context_growth.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/context_growth.py
 python context_growth.py              # last 7 days, main thread only
@@ -139,7 +147,8 @@ One Windows machine, Opus 5.5, 16 days up to 22 December 2026, not controlled:
 - Short sessions alone mislead: on 2.1.346, `c9b126` had a median of 4,182 against 1,856 for the
   empty value, yet over all its calls on that version the two were 2,501 and 2,549.
 
-Real output from one Windows machine, last 4 days, main thread only (22 December 2026):
+Real output from one Windows machine, last 4 days, main thread only (22 December 2026, before the
+`growth/tool` and `read/tool` columns were added):
 
 ```text
 version        calls  growth/call   avg ctx   max ctx  Bash n  median     p90  >10,000  tools/resp  cmd med
@@ -157,7 +166,7 @@ Fixed on 22 December 2026: transcript rows with all-zero usage (API errors, inte
 call count its whole context as growth. Re-run older tables before comparing them.
 That is one machine and not a controlled comparison. Run it
 before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.md`, and compare
-growth per call and the `>10,000` column. It reads only token counts and result sizes and never
+growth per tool call and the `>10,000` column. It reads only token counts and result sizes and never
 prints message content. Standard library only; it uses `CLAUDE_CONFIG_DIR` if you set one.
 
 ## Count messages copied into subagents
