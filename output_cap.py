@@ -9,7 +9,7 @@ model where to read the rest.
 What Claude Code does natively (checked on Claude Code 2.1.291):
   * a valid Bash result up to ~30,000 characters goes inline IN FULL; above that it is saved
     to a file and the model gets a preview of only the first ~2,000 characters (no tail);
-  * `bashOutputMaxChars` can RAISE that ceiling (up to 128,000), not lower it;
+  * `bashOutputMaxChars` moves that ceiling (4,000 to 128,000); the preview above it stays head-only;
   * MCP output is truncated above MAX_MCP_OUTPUT_TOKENS (25,000 tokens by default).
 So this hook acts in the band between its cap (12,000 by default) and the native ceiling.
 Above the native ceiling Claude Code persists the output before PostToolUse runs and the
@@ -17,7 +17,7 @@ replacement is ignored: the native preview wins.
 
 Rules:
   * stdout above the cap -> head + marker with the raw-file path + tail;
-  * short stderr (<= 2,000 chars) is never trimmed: that is where the warning lives;
+  * stderr up to 7,000 chars is never trimmed: that is where the warning lives;
   * images, commands that read the raw-output folder itself, and commands containing the
     comment `# no-cap` pass through untouched;
   * any exception -> exit 0 and print nothing: the hook must never break a result.
@@ -25,6 +25,8 @@ Rules:
 
 PostToolUse fires only on success; failed commands go to PostToolUseFailure, which cannot
 rewrite output, so error results are never touched by this hook.
+
+`python output_cap.py --report` prints what the hook has trimmed so far.
 
 Settings (environment):
   OUTPUT_CAP_CHARS  cap in characters (default 12000)
@@ -40,7 +42,7 @@ import sys
 import tempfile
 import time
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 HEAD = 4000
 TAIL = 3000
@@ -182,7 +184,33 @@ def decide(data: dict):
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": new}}
 
 
+def report() -> str:
+    """What the hook trimmed so far, from its own log."""
+    log = out_dir() / "_log.jsonl"
+    before = after = count = 0
+    since = ""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    b, a = int(row["before"]), int(row["after"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                count, before, after = count + 1, before + b, after + a
+                since = since or str(row.get("ts") or "")[:10]
+    except OSError:
+        pass
+    if not count:
+        return f"nothing trimmed yet (no entries in {log})"
+    return (f"{count:,} large outputs trimmed since {since}: {before:,} characters became {after:,} "
+            f"({1 - after / before:.0%} less). Log and full outputs: {out_dir()}")
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--report"]:
+        print(report())
+        return 0
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
         out = decide(data)

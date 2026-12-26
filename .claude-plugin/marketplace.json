@@ -1,0 +1,14 @@
+{
+  "name": "cc-output-cap",
+  "description": "See what makes your Claude Code sessions grow, then trim it.",
+  "owner": {
+    "name": "Marcello Zamproni"
+  },
+  "plugins": [
+    {
+      "name": "cc-output-cap",
+      "source": "./",
+      "description": "Trims large Bash, PowerShell and MCP output to its head and tail before it enters the context, and measures how fast your sessions grow."
+    }
+  ]
+}

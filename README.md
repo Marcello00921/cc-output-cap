@@ -2,8 +2,41 @@
 
 [![tests](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml/badge.svg)](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml)
 
-A Claude Code `PostToolUse` hook that trims large Bash, PowerShell and MCP output. It keeps the
-**head and the tail** and saves the full output to a file the model can read on demand.
+**See what makes your Claude Code sessions grow, then trim it.** Three scripts read the transcripts
+already on your machine. One hook trims large tool output. None of them
+uses the network.
+
+![The growth table for four Claude Code versions, then a 21,902-character build log cut to 7,196 with its last-line error kept](docs/demo.gif)
+
+**Look first.** Nothing to install or configure (Python 3.8+):
+
+```sh
+curl -fsSL -o context_growth.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/context_growth.py
+python context_growth.py --days 1
+```
+
+On Windows PowerShell type `curl.exe` instead of `curl`. If your system only has `python3`, use that name.
+
+**Then install the plugin.** It turns the hook on in every project and adds `/cc-output-cap:growth`,
+the same table inside Claude Code. In your terminal (Claude Code 2.1.275 or later):
+
+```sh
+claude plugin install cc-output-cap --marketplace Marcello00921/cc-output-cap
+```
+
+Restart Claude Code, then [check that it is on](#check-that-it-is-on).
+
+| your question | run |
+|---|---|
+| Why does my context grow so fast? | [`context_growth.py`](#measure-your-own-context-growth) |
+| Would a 1-hour cache save me money on subagents? | [`subagent_cache_ttl.py`](#price-a-1-hour-cache-for-your-subagents) |
+| Are my messages being copied into subagents? | [`forwarded_messages.py`](#count-messages-copied-into-subagents) |
+| How do I stop a 20,000-character log from riding along in every request? | [the hook](#install) |
+
+The table in the picture is real output from one Windows machine that runs agents day and night
+(two days up to 26 December 2026), with the wait shortened. The work differed between versions, so it
+shows where to look, not which version is better. The build log is synthetic; its two sizes were read
+in Claude Code 2.1.354 sessions without and with the plugin.
 
 ## The problem
 
@@ -11,7 +44,7 @@ Every tool result stays in the conversation and is sent again on every following
 20,000-character build log costs those tokens on every later request in the session. Claude
 Code has a native limit, but it leaves a gap:
 
-| output size (valid Bash result) | native Claude Code (checked on 2.1.291) | with this hook (default cap 12,000) |
+| output size (valid Bash result) | native Claude Code (checked on 2.1.354) | with this hook (default cap 12,000) |
 |---|---|---|
 | up to 12,000 chars | inline | inline |
 | 12,000 to about 30,000 | **inline, in full** | head 4,000 + tail 3,000 + path to the full file |
@@ -24,7 +57,7 @@ still gets a head-only preview of about 2,000 chars ([docs](https://code.claude.
 For MCP tools the hook trims text results above the cap. That is far below the native
 `MAX_MCP_OUTPUT_TOKENS` default of 25,000 tokens.
 
-## What it does
+## What the hook does
 
 - stdout above the cap: head, a marker with the path of the full output, and tail;
 - stderr up to 7,000 chars is never trimmed, because that is where the warning that decides
@@ -33,6 +66,7 @@ For MCP tools the hook trims text results above the cap. That is far below the n
   and commands containing `# no-cap` pass through untouched;
 - the tool output shape is preserved: only the strings are replaced;
 - failed commands are never touched: `PostToolUse` fires only on success;
+- it costs one Python start per matching tool call: median 0.26 s on one busy Windows machine;
 - any internal error makes the hook exit 0 without output, so it can never break a result;
 - every trim is appended to `_log.jsonl` (chars before and after), so you can measure what it
   saved.
@@ -61,7 +95,28 @@ along in every request. (The marker is on one line in real output; it is wrapped
 
 ## Install
 
-Python 3.8+ and the standard library only. From your project's root, no clone needed:
+As a plugin, for every project (needs Python 3.8+ as `python` or `python3` on your PATH):
+
+```sh
+claude plugin install cc-output-cap --marketplace Marcello00921/cc-output-cap
+```
+
+On a Claude Code older than 2.1.275, run `/plugin marketplace add Marcello00921/cc-output-cap` and then
+`/plugin install cc-output-cap@cc-output-cap` inside it. On Windows the plugin's hook needs Git Bash (it
+comes with Git for Windows) or PowerShell 7. To remove it: `claude plugin uninstall cc-output-cap`.
+
+### Check that it is on
+
+Restart Claude Code and paste this prompt:
+
+> Run this with the Bash tool: `python -c "print('x' * 20000)"`
+
+The result Claude gets has `output_cap: 13000 characters trimmed from the middle` in it. From then on,
+`/cc-output-cap:growth` also says how many characters the hook has kept out.
+
+### Copy into one project
+
+Without the plugin, from your project's root:
 
 ```sh
 curl -fsSL --create-dirs -o .claude/hooks/output_cap.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/output_cap.py
@@ -98,6 +153,8 @@ Use `python3` instead of `python` if that is the name of the interpreter on your
 | `OUTPUT_CAP_CHARS` | `12000` | trim when stdout + stderr is longer than this |
 | `OUTPUT_CAP_DIR` | `<system temp>/cc-output-cap` | where full outputs and `_log.jsonl` go; `.txt` files older than 7 days are deleted on the next trim |
 
+`python output_cap.py --report` adds up what the hook has trimmed, from `_log.jsonl`.
+
 To get one specific output in full, add `# no-cap` to the command, or read the saved file with
 `Read` and `offset`/`limit`.
 
@@ -131,6 +188,11 @@ python context_growth.py --by-model   # one row per version and model
 python context_growth.py --by-model --by-atis   # also split by the atis-latch value
 python context_growth.py --days 30 --sidechains --json
 ```
+
+It first says how many transcripts and megabytes it has to read; more than 1 GB can take a minute or
+more. In a narrow terminal it hides the less important columns and names them; `--wide` keeps them all.
+The last line says how much of your shell output came from the few results above 10,000 characters.
+The hook trims those above 12,000.
 
 `--by-atis` splits the rows by the `atis-latch` value Claude Code writes to each transcript (the
 server-side experiment header discussed in
@@ -245,9 +307,9 @@ The suite covers the hook's decision and the real hook path (JSON on stdin, JSON
 rc 0, nothing printed for invalid input), `context_growth.py` on synthetic transcripts
 (each message id counted once, compaction drops not counted as growth, sub-agents only on
 request, message content never printed), `forwarded_messages.py` (the mode in force when the
-subagent started, repeated copies, message content never printed), and `subagent_cache_ttl.py`
+subagent started, repeated copies, message content never printed), `subagent_cache_ttl.py`
 (both prices around a pause, the pause limits, each message id counted once, message content never
-printed).
+printed). It also runs the plugin's hook command as written in `hooks.json`, and the steps of this page.
 
 ## License
 

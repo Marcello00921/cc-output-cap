@@ -117,36 +117,60 @@ def read_agent(path: Path) -> dict:
     return {"version": version or "unknown", "start": start, "copies": copies}
 
 
+def with_progress(files: list):
+    """Yield the paths of (path, bytes) pairs, saying on stderr how much is left to read.
+
+    A terminal gets one line that is rewritten; a pipe or a log gets only the first line."""
+    total = sum(size for _, size in files)
+    live = sys.stderr.isatty()
+    size = f"{total / 1e6:,.0f}" if total >= 1e6 else "under 1"
+    text = f"reading {len(files):,} transcripts, {size} MB"
+    if files:
+        print(text, end="" if live else "\n", file=sys.stderr, flush=True)
+    done = shown = 0
+    for path, length in files:
+        yield path
+        done += length
+        if live and time.monotonic() - shown > 0.5:
+            shown = time.monotonic()
+            print(f"\r{text}: {done / max(total, 1):.0%} ", end="", file=sys.stderr, flush=True)
+    if files and live:
+        print("\r" + " " * (len(text) + 7) + "\r", end="", file=sys.stderr, flush=True)
+
+
 def collect(paths, days: float = 0) -> dict:
     """{(version, mode, kind): [copies of each subagent]}"""
     cutoff = time.time() - days * 86400 if days else 0
     stats: dict = {}
     modes: dict = {}
+    files = []
     for root in paths:
         for path in agent_files(Path(root).resolve()):
             try:
-                if cutoff and path.stat().st_mtime < cutoff:
-                    continue
+                info = path.stat()
             except OSError:
                 continue
-            agent = read_agent(path)
-            if not agent["start"]:
+            if not cutoff or info.st_mtime >= cutoff:
+                files.append((path, info.st_size))
+    for path in with_progress(files):
+        agent = read_agent(path)
+        if not agent["start"]:
+            continue
+        # <project>/<session>/subagents/... belongs to <project>/<session>.jsonl
+        at = len(path.parts) - 1 - path.parts[::-1].index("subagents")
+        session = Path(*path.parts[:at])
+        main = session.with_name(session.name + ".jsonl")
+        if main not in modes:
+            modes[main] = session_modes(main)
+        known = modes[main]
+        mode = "unknown"
+        if known:
+            i = bisect.bisect_right(known, (agent["start"], "\uffff"))
+            if not i:  # started before your first message: nothing to copy
                 continue
-            # <project>/<session>/subagents/... belongs to <project>/<session>.jsonl
-            at = len(path.parts) - 1 - path.parts[::-1].index("subagents")
-            session = Path(*path.parts[:at])
-            main = session.with_name(session.name + ".jsonl")
-            if main not in modes:
-                modes[main] = session_modes(main)
-            known = modes[main]
-            mode = "unknown"
-            if known:
-                i = bisect.bisect_right(known, (agent["start"], "\uffff"))
-                if not i:  # started before your first message: nothing to copy
-                    continue
-                mode = known[i - 1][1]
-            kind = "workflow" if "workflows" in path.parts[at:] else "agent"
-            stats.setdefault((agent["version"], mode, kind), []).append(agent["copies"])
+            mode = known[i - 1][1]
+        kind = "workflow" if "workflows" in path.parts[at:] else "agent"
+        stats.setdefault((agent["version"], mode, kind), []).append(agent["copies"])
     return stats
 
 

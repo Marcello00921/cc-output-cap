@@ -109,6 +109,20 @@ class OutputCapTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertGreater(json.loads(lines[0])["before"], json.loads(lines[0])["after"])
 
+    def test_report_adds_up_the_log(self):
+        self.assertIn("nothing trimmed yet", oc.report())
+        oc.decide(ev("Bash", dict(BASE, stdout=LONG)))
+        oc.decide(ev("mcp__srv__q", "m" * 40000))
+        with open(pathlib.Path(self.dir) / "_log.jsonl", "a", encoding="utf-8") as f:
+            f.write("not json\n")
+        rows = [json.loads(x) for x in (pathlib.Path(self.dir) / "_log.jsonl").read_text(encoding="utf-8").splitlines()[:2]]
+        text = oc.report()
+        self.assertTrue(text.startswith("2 large outputs trimmed"), text)
+        self.assertIn(f"{sum(r['before'] for r in rows):,} characters became {sum(r['after'] for r in rows):,}", text)
+        run = subprocess.run([sys.executable, str(ROOT / "output_cap.py"), "--report"], capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual((run.returncode, run.stdout.strip()), (0, text))
+
 
 if __name__ == "__main__":
     unittest.main()

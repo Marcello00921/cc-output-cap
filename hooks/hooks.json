@@ -1,0 +1,17 @@
+{
+  "description": "cc-output-cap: keep the head and the tail of large tool output, save the rest to a file",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PLUGIN_ROOT}/output_cap.py\" || python3 \"${CLAUDE_PLUGIN_ROOT}/output_cap.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

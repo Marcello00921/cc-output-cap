@@ -169,28 +169,52 @@ def agent_files(root: Path):
             yield from sorted(folder.rglob("agent-*.jsonl"))
 
 
+def with_progress(files: list):
+    """Yield the paths of (path, bytes) pairs, saying on stderr how much is left to read.
+
+    A terminal gets one line that is rewritten; a pipe or a log gets only the first line."""
+    total = sum(size for _, size in files)
+    live = sys.stderr.isatty()
+    size = f"{total / 1e6:,.0f}" if total >= 1e6 else "under 1"
+    text = f"reading {len(files):,} transcripts, {size} MB"
+    if files:
+        print(text, end="" if live else "\n", file=sys.stderr, flush=True)
+    done = shown = 0
+    for path, length in files:
+        yield path
+        done += length
+        if live and time.monotonic() - shown > 0.5:
+            shown = time.monotonic()
+            print(f"\r{text}: {done / max(total, 1):.0%} ", end="", file=sys.stderr, flush=True)
+    if files and live:
+        print("\r" + " " * (len(text) + 7) + "\r", end="", file=sys.stderr, flush=True)
+
+
 def collect(paths, days: float = 0) -> dict:
     """{agent type: totals over its subagents}"""
     cutoff = time.time() - days * 86400 if days else 0
     stats: dict = {}
     seen = set()
+    files = []
     for root in paths:
         for path in agent_files(Path(root).resolve()):
             try:
-                if path.name in seen or (cutoff and path.stat().st_mtime < cutoff):
-                    continue
+                info = path.stat()
             except OSError:
                 continue
-            requests = read_requests(path)
-            if not requests:
-                continue
-            seen.add(path.name)  # the same transcript can be in two config folders
-            at = path.parts[::-1].index("subagents")
-            name = ("workflow: " if "workflows" in path.parts[-at:] else "") + agent_type(path)
-            total = stats.setdefault(name, {"agents": 0})
-            total["agents"] += 1
-            for key, value in simulate(requests).items():
-                total[key] = total.get(key, 0) + value
+            if not cutoff or info.st_mtime >= cutoff:
+                files.append((path, info.st_size))
+    for path in with_progress(files):
+        requests = read_requests(path) if path.name not in seen else None
+        if not requests:
+            continue
+        seen.add(path.name)  # the same transcript can be in two config folders
+        at = path.parts[::-1].index("subagents")
+        name = ("workflow: " if "workflows" in path.parts[-at:] else "") + agent_type(path)
+        total = stats.setdefault(name, {"agents": 0})
+        total["agents"] += 1
+        for key, value in simulate(requests).items():
+            total[key] = total.get(key, 0) + value
     return stats
 
 

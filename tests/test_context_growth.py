@@ -1,16 +1,19 @@
+import inspect
 import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import context_growth as cg  # noqa: E402
+import forwarded_messages  # noqa: E402
+import subagent_cache_ttl  # noqa: E402
 
 
 def assistant(mid, version, ctx, tool=None, side=False):
@@ -240,6 +243,60 @@ class ContextGrowthTest(unittest.TestCase):
         empty = self.dir / "empty"
         empty.mkdir()
         self.assertEqual(cg.main([str(empty), "--days", "0"]), 1)
+
+    def test_subagent_folders_are_opened_only_on_request(self):
+        folder = self.dir / "session" / "subagents"
+        folder.mkdir(parents=True)
+        write(folder / "agent-1.jsonl", [assistant("z1", "2.1.360", 5_000, side=True)])
+        root = cg.transcripts(self.dir, False)
+        self.assertEqual([p.name for p in root], ["a.jsonl", "b.jsonl"])
+        self.assertNotIn("2.1.360", self.rows())
+        self.assertEqual(self.rows(side=True)["2.1.360"]["calls"], 1)
+        # A subagents folder given by name is read.
+        self.assertEqual([p.name for p in cg.transcripts(folder, False)], ["agent-1.jsonl"])
+
+    def test_says_how_much_there_is_to_read_and_keeps_json_clean(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(cg.main([str(self.dir), "--days", "0", "--json"]), 0)
+        self.assertEqual(len(json.loads(out.getvalue())), 2)
+        self.assertEqual(err.getvalue(), "reading 2 transcripts, under 1 MB\n")
+
+    def test_progress_in_a_terminal_reaches_the_end_and_clears_the_line(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        err = Terminal()
+        with redirect_stderr(err):
+            self.assertEqual(list(cg.with_progress([("a", 1), ("b", 3)])), ["a", "b"])
+        self.assertTrue(err.getvalue().startswith("reading 2 transcripts"))
+        self.assertTrue(err.getvalue().endswith(" \r"))
+        with redirect_stderr(err):
+            self.assertEqual(list(cg.with_progress([])), [])
+
+    def test_single_file_scripts_share_the_same_progress_code(self):
+        code = [inspect.getsource(m.with_progress) for m in (cg, forwarded_messages, subagent_cache_ttl)]
+        self.assertEqual(len(set(code)), 1)
+
+    def test_narrow_terminal_drops_columns_and_says_which(self):
+        rows = cg.summarize(cg.collect([self.dir], 0, False), 10_000)
+        full = cg.render(rows, 10_000)
+        self.assertNotIn("hidden", full)
+        for width in (80, 100, 120):
+            text = cg.render(rows, 10_000, width).splitlines()
+            self.assertLessEqual(max(map(len, text[:-1])), width)
+            self.assertIn("--wide", text[-1])
+            for name in ("growth/call", "growth/tool", "median", ">10,000"):
+                self.assertIn(name, text[0])
+        self.assertEqual(cg.render(rows, 10_000, 500), full)
+
+    def test_share_of_large_results(self):
+        rows = cg.summarize(cg.collect([self.dir], 0, False), 10_000)
+        # 900, 12,000 and 3,000 characters: one of three results holds 12,000 of 15,900.
+        self.assertIn("33.3% of the results, 75% of the characters", cg.big_share(rows, 10_000))
+        self.assertIn("No Bash or PowerShell result", cg.big_share(
+            cg.summarize(cg.collect([self.dir], 0, False), 50_000), 50_000))
 
 
 if __name__ == "__main__":
