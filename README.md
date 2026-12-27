@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml/badge.svg)](https://github.com/Marcello00921/cc-output-cap/actions/workflows/tests.yml)
 
-**See what makes your Claude Code sessions grow, then trim it.** Three scripts read the transcripts
+**See what makes your Claude Code sessions grow, then trim it.** Four scripts read the transcripts
 already on your machine. One hook trims large tool output. None of them
 uses the network.
 
@@ -29,6 +29,7 @@ Restart Claude Code, then [check that it is on](#check-that-it-is-on).
 | your question | run |
 |---|---|
 | Why does my context grow so fast? | [`context_growth.py`](#measure-your-own-context-growth) |
+| Are the extra tool calls new work, or the same output again? | [`repeated_work.py`](#check-whether-the-extra-output-is-new) |
 | Would a 1-hour cache save me money on subagents? | [`subagent_cache_ttl.py`](#price-a-1-hour-cache-for-your-subagents) |
 | Are my messages being copied into subagents? | [`forwarded_messages.py`](#count-messages-copied-into-subagents) |
 | How do I stop a 20,000-character log from riding along in every request? | [the hook](#install) |
@@ -230,6 +231,42 @@ That is one machine and not a controlled comparison. Run it
 before and after you install `output_cap.py`, upgrade, or add a rule to `CLAUDE.md`, and compare
 growth per tool call and the `>10,000` column. It reads only token counts and result sizes and never
 prints message content. Standard library only; it uses `CLAUDE_CONFIG_DIR` if you set one.
+
+## Check whether the extra output is new
+
+A session that reads more is not always wasting it. `repeated_work.py` compares the output of every
+tool call, line by line, with what earlier calls in the same session had already shown:
+
+```sh
+curl -fsSL -o repeated_work.py https://raw.githubusercontent.com/Marcello00921/cc-output-cap/main/repeated_work.py
+python repeated_work.py --days 1
+python repeated_work.py --days 7 --by-model
+```
+
+It prints tool calls per session, the share that failed, the share that was the same call again, the
+share of output `seen before`, and the characters of new output per session.
+
+I used it on 11 recurring prompts run headless on one Windows machine, Opus 5.5 on 2.1.351
+(479 sessions) against Opus 5.6 on 2.1.354 (41 sessions), December 2026. Median of the per-prompt
+values:
+
+| | 5.5 on 2.1.351 | 5.6 on 2.1.354 |
+|---|---:|---:|
+| output seen before | 4.5% | 4.0% |
+| new output per session | 1x | 2.9x |
+| tool calls per session | 1x | 1.3x |
+
+So there the growth was mostly new material, not repeats. Those runs also took 1.44 times as long
+(95% interval 1.20 to 2.11), and I found no sign that more of them finished. The rise in tool calls
+is the weakest row: with only the 7 prompts that have 3 or more sessions on each side it is 1.09x
+(0.92 to 1.51), while new output is still 2.40x (1.87 to 3.43). Read `seen before` as a floor: a repeat
+that comes back in another format is missed. Counting runs of 8 words instead of lines gave 15% and
+18% on the same sessions, and the same 2.8x to 2.9x more new text. Model and version changed on the
+same day, so this cannot tell them apart.
+
+It covers the main thread only: work done inside subagents is not counted. It cannot tell whether
+the new output was needed or the task came out better. Reading a file again
+after an edit also counts as seen before, and that can be the right thing to do.
 
 ## Count messages copied into subagents
 
