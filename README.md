@@ -243,7 +243,7 @@ To get one specific output in full, add `# no-cap` to the command, or read the s
 
 ## Measure your own context growth
 
-Guide: [Claude Code context filling up faster](https://marcello00921.github.io/claude-code-context-filling-up-fast/) (the reports, the native limits and both fixes).
+Guide: [Claude Code context filling up faster](https://marcellozamproni.com/claude-code-context-filling-up-fast/) (the reports, the native limits and both fixes).
 
 `context_growth.py` reads the session transcripts Claude Code keeps on your machine
 (`~/.claude/projects/**/*.jsonl`) and prints one row per Claude Code version: model calls,
