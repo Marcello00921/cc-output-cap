@@ -33,6 +33,7 @@ Restart Claude Code, then [check that it is on](#check-that-it-is-on).
 | Would a 1-hour cache save me money on subagents? | [`subagent_cache_ttl.py`](#price-a-1-hour-cache-for-your-subagents) |
 | Are my messages being copied into subagents? | [`forwarded_messages.py`](#count-messages-copied-into-subagents) |
 | How do I stop a 20,000-character log from riding along in every request? | [the hook](#install) |
+| Why can't Claude see the last lines of a failed test run? | [keep-tail mode](#keep-the-end-when-a-command-fails) |
 
 The table in the picture is real output from one Windows machine that runs agents day and night
 (two days up to 26 December 2026), with the wait shortened. The work differed between versions, so it
@@ -50,6 +51,7 @@ Code has a native limit, but it leaves a gap:
 | up to 12,000 chars | inline | inline |
 | 12,000 to about 30,000 | **inline, in full** | head 4,000 + tail 3,000 + path to the full file |
 | above about 30,000 | file + preview of the **first ~2,000 chars only** | same as native: the hook's replacement is ignored |
+| above about 10,000, **command failed** | **first ~10,000 chars only**, no file | same as native, unless [keep-tail mode](#keep-the-end-when-a-command-fails) is on |
 
 In logs the error is usually at the end, so a head-only preview often hides the line you need.
 `bashOutputMaxChars` accepts 4,000 to 128,000, so it can lower the ceiling, but above it Claude
@@ -66,7 +68,8 @@ For MCP tools the hook trims text results above the cap. That is far below the n
 - images, MCP results with non-text blocks, commands that read the hook's own output folder,
   and commands containing `# no-cap` pass through untouched;
 - the tool output shape is preserved: only the strings are replaced;
-- failed commands are never touched: `PostToolUse` fires only on success;
+- failed commands are not touched, because `PostToolUse` fires only on success;
+  [keep-tail mode](#keep-the-end-when-a-command-fails) covers them;
 - it costs one Python start per matching tool call: median 0.26 s on one busy Windows machine;
 - any internal error makes the hook exit 0 without output, so it can never break a result;
 - every trim is appended to `_log.jsonl` (chars before and after), so you can measure what it
@@ -147,11 +150,90 @@ On Windows PowerShell type `curl.exe` instead of `curl`. Then register it in
 
 Use `python3` instead of `python` if that is the name of the interpreter on your system.
 
+## Keep the end when a command fails
+
+When a command fails, Claude Code 2.1.354 gives the model the first 10,000 characters and drops the rest.
+A test suite prints its summary last, so the summary is what goes missing
+([claude-code#116911](https://github.com/anthropics/claude-code/issues/116911)). No hook can bring it back
+afterwards. Keep-tail mode, off by default, saves it beforehand: it adds a pipe to test and build commands.
+
+```sh
+pytest -q                                                                # what Claude asks for
+set -o pipefail; pytest -q 2>&1 | python .../output_cap.py --keep-tail   # what runs
+```
+
+Up to 9,500 bytes pass through unchanged. Above that, Claude gets the first 4,000 bytes, the path of the full
+output and the last 3,000. The exit code is still the command's own.
+
+The same script, 6,000 numbered lines and then `THE REAL END`, in real 2.1.354 sessions on Windows:
+
+| | characters Claude got | `THE REAL END` | full output on disk |
+|---|---|---|---|
+| exit 3, mode off | 10,040 | missing | no |
+| exit 3, mode on | 7,179 | there | yes |
+| exit 0, mode on | 7,167 | there | yes |
+
+To turn it on, add this to `~/.claude/settings.json`, or to `.claude/settings.json` for one project:
+
+```json
+{ "env": { "OUTPUT_CAP_KEEP_TAIL": "1", "PYTHONUNBUFFERED": "1" } }
+```
+
+The second variable is for Python scripts. Without it Python holds back the last lines of stdout, so a traceback can
+land before them and miss the final 3,000 bytes. Leave it out if you don't run Python.
+
+The plugin already has the hook it needs. If you [copied the script](#copy-into-one-project), also register it
+under `PreToolUse`, next to `PostToolUse`:
+
+```json
+"PreToolUse": [
+  {
+    "matcher": "Bash",
+    "hooks": [
+      {
+        "type": "command",
+        "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/output_cap.py\"",
+        "timeout": 10
+      }
+    ]
+  }
+]
+```
+
+### If you allow only some commands
+
+The hook never approves anything: Claude Code checks the rewritten command against your rules. In the tests, a
+`deny` rule for the command still blocked it, and `"allow": ["Bash"]` needed nothing else. With a narrow rule
+such as `Bash(pytest *)`, the two added parts need approval too, so an unattended session is refused. This
+prints the two rules to add to `permissions.allow`:
+
+```sh
+python .claude/hooks/output_cap.py --tail-rules
+```
+
+The second rule contains the script's full path. A plugin's path changes with each version, so with narrow rules
+the copied script is the better choice.
+
+### Limits
+
+- **One command at a time.** It handles a single test or build command (`pytest`, `npm`, `make`, `cargo`, `go`,
+  `python` and the others in `RUNNERS`), with `cd somewhere &&` in front if needed. Commands with other pipes,
+  `&&`, `;`, redirects, `$(...)` or several lines run as they are, and so do background commands.
+- **A process left behind holds the call.** If the command exits but leaves a server writing to the same output,
+  the call waits for that server too, as with any pipe. Add `# no-cap` to those commands.
+- **Output is merged and late.** stderr goes into stdout, and nothing shows between the first 4,000 bytes and the end.
+- **The command runs in a subshell**, as in any pipe: a variable it sets doesn't carry over. The `cd` in front does.
+- **Another hook that rewrites commands** can win over this one: Claude Code
+  [doesn't merge rewrites](https://code.claude.com/docs/en/hooks-guide#limitations).
+- It covers the Bash tool, not PowerShell. It adds two Python starts to each command it rewrites. I haven't tried
+  it in auto mode.
+
 ## Settings
 
 | environment variable | default | meaning |
 |---|---|---|
 | `OUTPUT_CAP_CHARS` | `12000` | trim when stdout + stderr is longer than this |
+| `OUTPUT_CAP_KEEP_TAIL` | off | `1` turns [keep-tail mode](#keep-the-end-when-a-command-fails) on |
 | `OUTPUT_CAP_DIR` | `<system temp>/cc-output-cap` | where full outputs and `_log.jsonl` go; `.txt` files older than 7 days are deleted on the next trim |
 
 `python output_cap.py --report` adds up what the hook has trimmed, from `_log.jsonl`.

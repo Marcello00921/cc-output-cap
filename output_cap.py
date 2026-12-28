@@ -24,31 +24,43 @@ Rules:
   * every trim is appended to <dir>/_log.jsonl (chars before/after), so savings are measurable.
 
 PostToolUse fires only on success; failed commands go to PostToolUseFailure, which cannot
-rewrite output, so error results are never touched by this hook.
+rewrite output. By then Claude Code has cut the result to its first ~10,000 characters and the
+end is gone. The opt-in keep-tail mode (OUTPUT_CAP_KEEP_TAIL=1, a PreToolUse hook) covers that
+case: before a test or build command runs, it adds a pipe to this script, which passes short
+output through and cuts long output to head + path + tail. `set -o pipefail` keeps the exit code.
+It never sends a permission decision, so your permission rules still judge the new command.
 
 `python output_cap.py --report` prints what the hook has trimmed so far.
+`python output_cap.py --tail-rules` prints the two permission rules keep-tail mode may need.
 
 Settings (environment):
   OUTPUT_CAP_CHARS  cap in characters (default 12000)
   OUTPUT_CAP_DIR    where raw outputs go (default: <system temp>/cc-output-cap); files older
                     than 7 days are removed on the next trim.
+  OUTPUT_CAP_KEEP_TAIL  1 turns keep-tail mode on (default: off)
 """
 import copy
 import json
 import os
 import pathlib
 import re
+import shlex
 import sys
 import tempfile
 import time
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 HEAD = 4000
 TAIL = 3000
 SHORT_STDERR = 2000
 KEEP_DAYS = 7
 EXEMPT = re.compile(r"cc-output-cap|#\s*no-cap")
+FAIL_LIMIT = 9500  # bytes; a failed command keeps only its first ~10,000 characters
+RUNNERS = re.compile(
+    r"(?:[A-Za-z_]\w*=[\w./:,-]* +)*"  # CI=1 pytest
+    r"(?:python[\d.]*|py|pytest|tox|nox|uv|poetry|node|npm|npx|pnpm|yarn|bun|deno|jest|vitest|tsc|eslint"
+    r"|make|cmake|ctest|ninja|cargo|go|mvn|bundle|rake|rspec|composer|phpunit|swift)(?= |$)")
 
 
 def cap() -> int:
@@ -77,7 +89,7 @@ def _trim(text: str, path: str) -> str:
             + text[-TAIL:])
 
 
-def _save(data: dict, raw: str) -> str:
+def _new_file(data: dict) -> pathlib.Path:
     d = out_dir()
     d.mkdir(parents=True, exist_ok=True)
     now = time.time()
@@ -89,7 +101,11 @@ def _save(data: dict, raw: str) -> str:
             pass
     tid = re.sub(r"[^A-Za-z0-9]", "", str(data.get("tool_use_id", "")))[-8:] or "noid"
     name = re.sub(r"[^A-Za-z0-9_]", "_", str(data.get("tool_name", "tool")))[:40]
-    f = d / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{tid}.txt"
+    return d / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{tid}.txt"
+
+
+def _save(data: dict, raw: str) -> str:
+    f = _new_file(data)
     f.write_text(raw, encoding="utf-8", errors="replace")
     return str(f)
 
@@ -164,8 +180,115 @@ def _mcp(data: dict, resp):
     return new
 
 
+def tail_command() -> str:
+    """The command keep-tail mode pipes into: this interpreter, this file."""
+    parts = (sys.executable or "python", os.path.abspath(__file__))
+    return " ".join(shlex.quote(p.replace("\\", "/") if os.name == "nt" else p) for p in parts) + " --keep-tail"
+
+
+def tail_rules() -> list:
+    """What to add to permissions.allow when Bash is not allowed as a whole."""
+    return ["Bash(set -o pipefail)", f"Bash({tail_command()})"]
+
+
+def _one_command(cmd: str) -> bool:
+    """True when the shell would see one command: no unquoted operator, redirect, comment or newline."""
+    quote, i = "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and quote != "'":
+            i += 1
+            if cmd[i:i + 1] in ("", "\n", "\r"):
+                return False
+        elif quote:
+            if c == quote:
+                quote = ""
+            elif quote == '"' and (c == "`" or cmd.startswith("$(", i)):
+                return False
+        elif c in "'\"":
+            quote = c
+        elif c in ";&|<>()`\r\n#":
+            return False
+        i += 1
+    return not quote
+
+
+def _keep_tail(data: dict):
+    """PreToolUse: the same command with its output piped through --keep-tail, or None."""
+    if os.environ.get("OUTPUT_CAP_KEEP_TAIL", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
+    tool_input = data.get("tool_input") or {}
+    cmd = tool_input.get("command")
+    if data.get("tool_name") != "Bash" or not isinstance(cmd, str) or tool_input.get("run_in_background"):
+        return None
+    if _exempt(cmd):
+        return None
+    cd, rest = "", cmd.strip()
+    m = re.match(r"cd +(\"[^\"]*\"|'[^']*'|[^\s\"']+) +&& +", rest)
+    if m and _one_command(m.group(1)):
+        cd, rest = m.group(0), rest[m.end():]
+    rest = re.sub(r" +2>&1$", "", rest)
+    if not RUNNERS.match(rest) or not _one_command(rest):
+        return None
+    new = dict(tool_input, command=f"set -o pipefail; {cd}{rest} 2>&1 | {tail_command()}")
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": new}}
+
+
+def _char_edge(b: bytes, i: int, step: int) -> int:
+    """Move a cut off the middle of a UTF-8 character (at most 3 bytes)."""
+    for _ in range(3):
+        if 0 < i < len(b) and b[i] & 0xC0 == 0x80:
+            i += step
+    return i
+
+
+def keep_tail(src, dst) -> None:
+    """Copy src to dst. Past the limit: head, the path of the full output, then the tail at the end."""
+    limit = max(HEAD + TAIL, min(cap(), FAIL_LIMIT))
+    held, sent, total, raw, path = b"", 0, 0, None, ""
+    while True:
+        chunk = src.read1(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        held += chunk
+        if not sent and total > HEAD:  # the head goes out now: a command that times out still shows it
+            sent = _char_edge(held, HEAD, -1)
+            dst.write(held[:sent])
+            dst.flush()
+        if raw is None and total > limit:
+            try:
+                f = _new_file({"tool_name": "Bash", "tool_use_id": f"p{os.getpid()}"})
+                raw, path = open(f, "wb"), str(f)
+                raw.write(held)
+            except OSError:
+                raw, path = False, ""
+            where = f"full output in {path} - read it with offset/limit" if path else "the full output could not be saved"
+            dst.write(f"\n\n[... output_cap: middle trimmed; {where} ...]\n\n".encode("utf-8"))
+            dst.flush()
+        elif raw:
+            try:
+                raw.write(chunk)
+                raw.flush()
+            except OSError:
+                raw = False
+        if raw is not None:
+            held = held[-(TAIL + 3):]
+    if raw is None:
+        dst.write(held[sent:])
+    else:
+        held = held[_char_edge(held, max(0, len(held) - TAIL), 1):]
+        dst.write(held)
+        if raw:
+            raw.close()
+        _log({"tool_name": "Bash"}, total, sent + len(held), path)
+    dst.flush()
+
+
 def decide(data: dict):
     """Takes the hook input; returns the JSON output dict, or None (leave the result alone)."""
+    if data.get("hook_event_name") == "PreToolUse":
+        return _keep_tail(data)
     if data.get("hook_event_name") != "PostToolUse":
         return None
     name = str(data.get("tool_name", ""))
@@ -210,6 +333,12 @@ def report() -> str:
 def main() -> int:
     if sys.argv[1:] == ["--report"]:
         print(report())
+        return 0
+    if sys.argv[1:] == ["--tail-rules"]:
+        print(",\n".join(json.dumps(r) for r in tail_rules()))
+        return 0
+    if sys.argv[1:] == ["--keep-tail"]:
+        keep_tail(sys.stdin.buffer, sys.stdout.buffer)
         return 0
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))

@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import output_cap as oc  # noqa: E402
+from tests.test_keep_tail import BASH  # noqa: E402
 
 
 def load(*parts):
@@ -72,6 +73,18 @@ class PluginTest(unittest.TestCase):
             with self.subTest(name):
                 self.trimmed(subprocess.run([shutil.which("sh"), "-c", command], input=EVENT, env=env,
                                             capture_output=True, text=True, timeout=60))
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_keep_tail_hook_is_silent_until_it_is_turned_on(self):
+        entry = load("hooks", "hooks.json")["hooks"]["PreToolUse"][0]
+        self.assertEqual(entry["matcher"], "Bash")
+        event = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "make"}})
+        env = dict(self.env)
+        for value, root, wanted in (("", "/no/such/folder", False), ("1", ROOT.as_posix(), True)):  # off: Python never starts
+            env.update(OUTPUT_CAP_KEEP_TAIL=value, CLAUDE_PLUGIN_ROOT=root)
+            run = subprocess.run([BASH, "-c", entry["hooks"][0]["command"]], input=event, env=env,
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual((run.returncode, "updatedInput" in run.stdout), (0, wanted), run.stderr)
 
     def test_skill_runs_scripts_that_exist(self):
         text = ROOT.joinpath("skills", "growth", "SKILL.md").read_text(encoding="utf-8")

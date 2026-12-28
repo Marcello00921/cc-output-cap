@@ -1,6 +1,6 @@
 {
   "name": "cc-output-cap",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Trims large Bash, PowerShell and MCP output to its head and tail before it enters the context, and adds /cc-output-cap:growth, which measures how fast your sessions grow. Needs Python 3.8+ on PATH.",
   "author": {
     "name": "Marcello Zamproni"
