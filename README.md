@@ -18,7 +18,7 @@ python context_growth.py --days 1
 On Windows PowerShell type `curl.exe` instead of `curl`. If your system only has `python3`, use that name.
 
 **Then install the plugin.** It turns the hook on in every project and adds `/cc-output-cap:growth`,
-the same table inside Claude Code. In your terminal (Claude Code 2.1.275 or later):
+the same table inside Claude Code. In your terminal (Claude Code 2.1.292 or later):
 
 ```sh
 claude plugin install cc-output-cap --marketplace Marcello00921/cc-output-cap
@@ -105,7 +105,7 @@ As a plugin, for every project (needs Python 3.8+ as `python` or `python3` on yo
 claude plugin install cc-output-cap --marketplace Marcello00921/cc-output-cap
 ```
 
-On a Claude Code older than 2.1.275, run `/plugin marketplace add Marcello00921/cc-output-cap` and then
+On a Claude Code older than 2.1.292, run `/plugin marketplace add Marcello00921/cc-output-cap` and then
 `/plugin install cc-output-cap@cc-output-cap` inside it. On Windows the plugin's hook needs Git Bash (it
 comes with Git for Windows) or PowerShell 7. To remove it: `claude plugin uninstall cc-output-cap`.
 

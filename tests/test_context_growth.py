@@ -1,12 +1,14 @@
 import inspect
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -297,6 +299,16 @@ class ContextGrowthTest(unittest.TestCase):
         self.assertIn("33.3% of the results, 75% of the characters", cg.big_share(rows, 10_000))
         self.assertIn("No Bash or PowerShell result", cg.big_share(
             cg.summarize(cg.collect([self.dir], 0, False), 50_000), 50_000))
+
+    def test_missing_default_folder_says_what_to_do(self):
+        import repeated_work
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=home):
+            for module in (cg, repeated_work):
+                for args, hinted in (([], True), ([str(Path(home, "mine"))], False)):
+                    with self.subTest(module=module.__name__, args=args), redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(module.main(args), 2)
+                        self.assertIn("not found: ", err.getvalue())
+                        self.assertEqual("CLAUDE_CONFIG_DIR" in err.getvalue(), hinted)
 
 
 if __name__ == "__main__":

@@ -221,7 +221,9 @@ def main(argv=None) -> int:
     paths = [Path(p) for p in args.paths] or [Path(base) / "projects"]
     missing = [p for p in paths if not p.exists()]
     if missing:
-        print(f"not found: {missing[0]}", file=sys.stderr)
+        hint = "" if args.paths else (". Claude Code creates it in its first session; if yours keeps its files "
+                                      "elsewhere, set CLAUDE_CONFIG_DIR or pass the folder")
+        print(f"not found: {missing[0]}{hint}", file=sys.stderr)
         return 2
     rows = summarize(collect(paths, args.days, args.by_model))
     if not rows:
