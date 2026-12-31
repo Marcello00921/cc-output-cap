@@ -412,8 +412,11 @@ subscription. The script prints counts, prices and agent type names, never messa
 ## Platform notes
 
 Pure standard library, and it works the same on Windows, macOS and Linux. CI runs the suite on
-Windows and Ubuntu (Python 3.10 and 3.13) and macOS (Python 3.13) on every push. The hook depends on Claude Code's `updatedToolOutput` field for
-`PostToolUse`: Claude Code ignores a value that does not match the built-in tool's output shape
+Windows and Ubuntu (Python 3.10 and 3.13) and macOS (Python 3.13) on every push. The macOS job
+uses an Intel machine, because GitHub is short of Apple silicon ones and was cancelling the job
+before any test ran. Nothing in the code depends on the processor.
+
+The hook depends on Claude Code's `updatedToolOutput` field for `PostToolUse`: Claude Code ignores a value that does not match the built-in tool's output shape
 and uses the original output.
 
 ## Tests

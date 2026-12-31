@@ -19,13 +19,17 @@ jobs:
     timeout-minutes: 15
     # macOS is a required result like the others. A macOS job GitHub cancels
     # for lack of a runner is re-run by rerun-not-acquired.yml.
+    # Intel label on purpose: GitHub is short of Apple silicon runners, and the
+    # macos-latest job was cancelled five times in a row without running a step
+    # (December 29-30, 2026). This code is pure Python, so the processor does
+    # not matter to the tests.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.13"]
         include:
-          - os: macos-latest
+          - os: macos-15-intel
             python-version: "3.13"
     steps:
       - uses: actions/checkout@v4
