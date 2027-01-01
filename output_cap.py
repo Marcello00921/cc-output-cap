@@ -49,7 +49,7 @@ import sys
 import tempfile
 import time
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 HEAD = 4000
 TAIL = 3000
@@ -93,12 +93,15 @@ def _new_file(data: dict) -> pathlib.Path:
     d = out_dir()
     d.mkdir(parents=True, exist_ok=True)
     now = time.time()
-    for old in d.glob("*.txt"):  # retention: raw output serves the session, it is not an archive
-        try:
-            if now - old.stat().st_mtime > KEEP_DAYS * 86400:
-                old.unlink()
-        except OSError:
-            pass
+    # retention: raw output serves the session, it is not an archive. scandir, not glob + stat: on Windows the
+    # listing already carries the dates, and this runs on every trim.
+    with os.scandir(d) as entries:
+        for old in entries:
+            try:
+                if old.name.lower().endswith(".txt") and now - old.stat().st_mtime > KEEP_DAYS * 86400:
+                    os.unlink(old.path)
+            except OSError:
+                pass
     tid = re.sub(r"[^A-Za-z0-9]", "", str(data.get("tool_use_id", "")))[-8:] or "noid"
     name = re.sub(r"[^A-Za-z0-9_]", "_", str(data.get("tool_name", "tool")))[:40]
     return d / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{tid}.txt"

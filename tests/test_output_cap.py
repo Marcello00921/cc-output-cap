@@ -8,7 +8,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -53,6 +55,17 @@ class OutputCapTest(unittest.TestCase):
         path = re.search(r"full output in (.+?) - read", n["stdout"]).group(1)
         self.assertIn(LONG, pathlib.Path(path).read_text(encoding="utf-8"))
         self.assertLess(len(json.dumps(s)), 9000)
+
+    def test_retention_removes_only_old_raw_files(self):
+        d, past = pathlib.Path(self.dir), time.time() - (oc.KEEP_DAYS + 1) * 86400
+        for name in ("old.txt", "OLD2.TXT", "recent.txt", "_log.jsonl"):
+            (d / name).write_text("x")
+            if name != "recent.txt":
+                os.utime(d / name, (past, past))
+        # one listing of the folder, not one stat per path: 16,000 files took 1.4 s on Windows
+        with mock.patch.object(pathlib.Path, "glob", side_effect=AssertionError("glob in the hot path")):
+            oc._new_file({"tool_use_id": "toolu_01ABCDEFGH", "tool_name": "Bash"})
+        self.assertEqual(sorted(x.name for x in d.iterdir()), ["_log.jsonl", "recent.txt"])
 
     def test_two_short_streams_over_cap_untouched(self):
         self.assertIsNone(oc.decide(ev("Bash", dict(BASE, stdout="a" * 6000, stderr="e" * 6500))))
