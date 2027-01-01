@@ -70,6 +70,24 @@ class OutputCapTest(unittest.TestCase):
     def test_two_short_streams_over_cap_untouched(self):
         self.assertIsNone(oc.decide(ev("Bash", dict(BASE, stdout="a" * 6000, stderr="e" * 6500))))
 
+    def test_shell_just_over_head_plus_tail_untouched(self):
+        self.assertIsNone(oc.decide(ev("Bash", dict(BASE, stdout="a" * 7050, stderr="e" * 6000))))
+        self.assertEqual(list(pathlib.Path(self.dir).iterdir()), [])
+        # stderr just over the limit while stdout is long: only stdout is trimmed
+        s = oc.decide(ev("Bash", dict(BASE, stdout="a" * 20000, stderr="e" * 7050)))
+        n = s["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertLess(len(n["stdout"]), 8000)
+        self.assertEqual(n["stderr"], "e" * 7050)
+
+    def test_mcp_just_over_limit_untouched(self):
+        os.environ["OUTPUT_CAP_CHARS"] = "5000"
+        try:
+            self.assertIsNone(oc.decide(ev("mcp__srv__q", "m" * 6000)))
+            self.assertIsNone(oc.decide(ev("mcp__srv__q", "m" * 7050)))
+            self.assertEqual(list(pathlib.Path(self.dir).iterdir()), [])
+        finally:
+            os.environ.pop("OUTPUT_CAP_CHARS", None)
+
     def test_long_stderr_trimmed(self):
         s = oc.decide(ev("Bash", dict(BASE, stdout="ok", stderr="E" + "e" * 30000 + "Z")))
         n = s["hookSpecificOutput"]["updatedToolOutput"]

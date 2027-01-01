@@ -89,9 +89,13 @@ def _trim(text: str, path: str) -> str:
             + text[-TAIL:])
 
 
-def _new_file(data: dict) -> pathlib.Path:
-    d = out_dir()
-    d.mkdir(parents=True, exist_ok=True)
+def _file_path(data: dict) -> pathlib.Path:
+    tid = re.sub(r"[^A-Za-z0-9]", "", str(data.get("tool_use_id", "")))[-8:] or "noid"
+    name = re.sub(r"[^A-Za-z0-9_]", "_", str(data.get("tool_name", "tool")))[:40]
+    return out_dir() / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{tid}.txt"
+
+
+def _prune_old(d: pathlib.Path) -> None:
     now = time.time()
     # retention: raw output serves the session, it is not an archive. scandir, not glob + stat: on Windows the
     # listing already carries the dates, and this runs on every trim.
@@ -102,13 +106,21 @@ def _new_file(data: dict) -> pathlib.Path:
                     os.unlink(old.path)
             except OSError:
                 pass
-    tid = re.sub(r"[^A-Za-z0-9]", "", str(data.get("tool_use_id", "")))[-8:] or "noid"
-    name = re.sub(r"[^A-Za-z0-9_]", "_", str(data.get("tool_name", "tool")))[:40]
-    return d / f"{time.strftime('%Y%m%d_%H%M%S')}_{name}_{tid}.txt"
 
 
-def _save(data: dict, raw: str) -> str:
-    f = _new_file(data)
+def _new_file(data: dict) -> pathlib.Path:
+    d = out_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    _prune_old(d)
+    return _file_path(data)
+
+
+def _save(data: dict, raw: str, f: pathlib.Path = None) -> str:
+    if f is None:
+        f = _new_file(data)
+    else:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _prune_old(f.parent)
     f.write_text(raw, encoding="utf-8", errors="replace")
     return str(f)
 
@@ -132,16 +144,24 @@ def _shell(data: dict, resp: dict):
         return None
     if len(out) + len(err) <= cap():
         return None
-    if len(out) <= HEAD + TAIL and len(err) <= max(SHORT_STDERR, HEAD + TAIL):
+    f = _file_path(data)
+    path = str(f)
+    new_out = _trim(out, path) if len(out) > HEAD + TAIL else None
+    if new_out is not None and len(new_out) >= len(out):
+        new_out = None
+    new_err = _trim(err, path) if len(err) > max(SHORT_STDERR, HEAD + TAIL) else None
+    if new_err is not None and len(new_err) >= len(err):
+        new_err = None
+    if new_out is None and new_err is None:
         return None  # nothing worth trimming
     cmd = str((data.get("tool_input") or {}).get("command", ""))
     raw = f"$ {cmd}\n\n=== stdout ({len(out)} chars) ===\n{out}\n\n=== stderr ({len(err)} chars) ===\n{err}\n"
-    path = _save(data, raw)
+    _save(data, raw, f)
     new = copy.deepcopy(resp)  # copy everything and swap only strings: the tool's output shape is kept
-    if len(out) > HEAD + TAIL:
-        new["stdout"] = _trim(out, path)
-    if len(err) > max(SHORT_STDERR, HEAD + TAIL):
-        new["stderr"] = _trim(err, path)
+    if new_out is not None:
+        new["stdout"] = new_out
+    if new_err is not None:
+        new["stderr"] = new_err
     _log(data, len(out) + len(err), len(new["stdout"]) + len(new.get("stderr") or ""), path)
     return new
 
@@ -169,10 +189,14 @@ def _mcp(data: dict, resp):
     if texts is None or other:
         return None
     joined = "\n".join(texts)
-    if len(joined) <= cap():
+    if len(joined) <= cap() or len(joined) <= HEAD + TAIL:
         return None
-    path = _save(data, joined)
+    f = _file_path(data)
+    path = str(f)
     trimmed = _trim(joined, path)
+    if len(trimmed) >= len(joined):
+        return None
+    _save(data, joined, f)
     _log(data, len(joined), len(trimmed), path)
     if isinstance(resp, str):
         return trimmed
