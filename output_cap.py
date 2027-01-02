@@ -367,6 +367,23 @@ def main() -> int:
     if sys.argv[1:] == ["--keep-tail"]:
         keep_tail(sys.stdin.buffer, sys.stdout.buffer)
         return 0
+    if sys.argv[1:]:
+        usage = "Usage: python output_cap.py [-h | --help | --report | --tail-rules | --keep-tail]"
+        if sys.argv[1:] in (["-h"], ["--help"]):
+            print(usage)
+            print("""
+With no arguments, read a Claude Code hook event as JSON on stdin.
+  --report      Show how much output the hook has trimmed.
+  --tail-rules  Print the permission rules for keep-tail mode.
+  --keep-tail   Read command output from stdin and keep the head and tail.
+
+Environment:
+  OUTPUT_CAP_CHARS      Character limit (default 12000)
+  OUTPUT_CAP_DIR        Raw output directory (default <system temp>/cc-output-cap)
+  OUTPUT_CAP_KEEP_TAIL  Set to 1 to enable keep-tail mode (default off)""")
+            return 0
+        print("Unexpected arguments:", *map(ascii, sys.argv[1:]), usage, file=sys.stderr)
+        return 2
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
         out = decide(data)
