@@ -122,6 +122,31 @@ class OutputCapTest(unittest.TestCase):
         self.assertIsNone(oc.decide(ev("Read", {"file": "m" * 40000})))
         self.assertIsNone(oc.decide(dict(ev("Bash", dict(BASE, stdout=LONG)), hook_event_name="PreToolUse")))
 
+    def run_with_open_stdin(self, *args):
+        # Keep the writer open so a hook read would wait for EOF.
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as stdin, os.fdopen(writer, "wb"):
+            return subprocess.run([sys.executable, str(ROOT / "output_cap.py"), *args],
+                                  stdin=stdin, capture_output=True, text=True, timeout=10)
+
+    def test_help_without_reading_stdin(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag):
+                p = self.run_with_open_stdin(flag)
+                self.assertEqual((p.returncode, p.stderr), (0, ""))
+                self.assertIn("usage", p.stdout.lower())
+                for name in ("--report", "--tail-rules", "--keep-tail", "OUTPUT_CAP_CHARS",
+                             "OUTPUT_CAP_DIR", "OUTPUT_CAP_KEEP_TAIL"):
+                    self.assertIn(name, p.stdout)
+
+    def test_unknown_argument_without_reading_stdin(self):
+        p = self.run_with_open_stdin("--reports")
+        self.assertEqual((p.returncode, p.stdout), (2, ""))
+        self.assertEqual(len(p.stderr.splitlines()), 1)
+        flags = re.findall(r"-{1,2}[a-z-]+", p.stderr)
+        for name in ("--reports", "-h", "--help", "--report", "--tail-rules", "--keep-tail"):
+            self.assertIn(name, flags)
+
     def test_end_to_end_process(self):
         """The real hook path: JSON on stdin -> JSON on stdout, rc 0; garbage in -> nothing out, rc 0."""
         script = str(ROOT / "output_cap.py")
